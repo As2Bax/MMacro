@@ -1,4 +1,4 @@
-"""Button boxes from gui_points.json, scaled to the Roblox window, then found by sight once per window size."""
+"""Button boxes scaled to the Roblox window, then found by sight once per window size."""
 import base64
 import bisect
 import ctypes
@@ -51,7 +51,9 @@ def _nearest(cw, ch):
 
 
 def _lerp(xs, ys, x):
-    i = min(max(bisect.bisect_left(xs, x), 1), len(xs) - 1)     # the stored sizes either side, else the end pair
+    i = bisect.bisect_left(xs, x)
+    if not 0 < i < len(xs):     # past the stored sizes: the line through all of them
+        return float(np.polyval(np.polyfit(xs, ys, 1), x))
     return ys[i - 1] + (ys[i] - ys[i - 1]) * (x - xs[i - 1]) / (xs[i] - xs[i - 1])
 
 
@@ -63,7 +65,7 @@ def _bar_box(name, ow, oh):
     bw = _lerp(ws, [r[4] for r in rows], ow)
     bh = _lerp(ws, [r[5] for r in rows], ow)
     cx = ow / 2 + _lerp(ws, [l + a / 2 - w / 2 for w, h, l, t, a, b in rows], ow)
-    cy = 0.797 * oh - _lerp(ws, [0.797 * h - t - b / 2 for w, h, l, t, a, b in rows], ow)   # bottom at 0.797 of height
+    cy = 0.797 * oh - _lerp(ws, [0.797 * h - t - b / 2 for w, h, l, t, a, b in rows], ow)
     return cx - bw / 2, cy - bh / 2, bw, bh
 
 
@@ -84,7 +86,7 @@ def rule_box(name):
     if cw <= 0 or ch <= 0:
         return None
     s = game.window_scale(w)
-    own = (round(cw / s), round(ch / s))        # Roblox layout size, before DPI stretch
+    own = (round(cw / s), round(ch / s))        # before DPI stretch
     size = own if own in _sizes() else _nearest(*own)
     l, t, bw, bh = _sizes()[size][name]
     if name.startswith(WINDOWS) and own not in _sizes():
@@ -118,7 +120,7 @@ BUSY = 0.3          # a spot needs this share of the picture's edge detail (plai
 RETRY_S = 30.0      # a window that was not up is looked for again after this
 AGREE = 2           # px two looks may differ by (a window still sliding in moves more)
 SAME_PX = 3         # sight this close to the rule spot just confirms it (scaled text wobbles a few px)
-SEEN_BY = (     # window: the fixed-looking part found by sight; its other buttons keep their place in it
+SEEN_BY = (     # window -> part found by sight; its other buttons follow it
     ('mainInterface', 'mainInterfaceInventory'), ('inventory', 'inventoryItemsTab'),
     ('auraStorage', 'auraStorageAuraRegularTab'),
     ('fishingShop', 'fishingShopSellTab'), ('fishingMinigameResult', 'fishingMinigameResultHeaderLabel'),
@@ -136,7 +138,7 @@ def seen_by(name):
 
 
 def _real(w):
-    """A real window (stand-ins from tests aren't saved)."""
+    """A real window, not a test stand-in."""
     try:
         return bool(ctypes.windll.user32.IsWindow(w.hwnd))
     except Exception:
@@ -330,12 +332,16 @@ def choice(colour):
         return None
     # biggest patch only: an aura glow can't drag it
     patches = game._group(mask, (b[0], b[1]), 6, 12, 30)
-    return (int(patches[0][0]), int(patches[0][1])) if patches else None
+    # buttons are thin outlines; grass or bricks fill far more
+    if not patches or patches[0][2] > 0.1 * mask.size:
+        return None
+    return int(patches[0][0]), int(patches[0][1])
 
 
 def dialogue_up():
-    """Both green and red choices showing."""
-    return choice('green') is not None and choice('red') is not None
+    """Both choices showing, green left of red."""
+    g, r = choice('green'), choice('red')
+    return g is not None and r is not None and g[0] < r[0]
 
 
 def leave_dialogue(tries=3, gap=0.3, skip=False):
@@ -360,4 +366,9 @@ def leave_dialogue(tries=3, gap=0.3, skip=False):
     else:
         if pressed and dialogue_up():
             print('WARN dialogue_leave_stuck n=%d' % tries)
+            try:                                            # newest only: shows what looked like a dialogue
+                cv2.imwrite(os.path.join(game.APP_DIR, 'dialogue_stuck.png'),
+                            cv2.cvtColor(game._grab_window(), cv2.COLOR_RGB2BGR))
+            except Exception:
+                pass
     return pressed

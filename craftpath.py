@@ -1,5 +1,6 @@
-"""Walk to Stella's cauldron, from spawn after the Collection camera squaring."""
+"""Walk to Stella's cauldron."""
 
+# From 1.2.4: testers found it steadier than the reworked walk.
 ROUTE = [
          (0.3938, 'down', 's'), (0.3997, 'down', 'a'), (3.5011, 'up', 'a'), (6.5868, 'up', 's'),
          (6.7709, 'down', 'd'), (7.6729, 'down', 's'), (8.0589, 'up', 's'), (8.1361, 'up', 'd'),
@@ -13,9 +14,14 @@ ROUTE = [
          (22.414, 'up', ' '), (25.3045, 'up', 'a'), (25.3777, 'down', 's'), (27.2013, 'up', 's'),
          (29.8963, 'down', 'a'), (30.6402, 'up', 'a'), (30.8865, 'down', 'f'), (30.9733, 'up', 'f'),
 ]
+ROUTE_FREE = [(round(t * 1.25, 4), how, key) for t, how, key in ROUTE]     # no VIP: 1.25x longer walk
+# Walk ends at the cauldron; Stella stands a step back.
+END = ROUTE[-3][0]
+STELLA = [e for e in ROUTE if e[2] != 'f'] + [(END + 0.1, 'down', 'd'), (END + 0.25, 'up', 'd'),
+                                             (END + 0.35, 'down', 'w'), (END + 0.65, 'up', 'w')]
 
-# Spawn -> Memory Match stand; no VIP = longer D
+# Walk to the Memory Match stand; no VIP = longer D
 MEMORY = [(0.0, 'down', 'w'), (0.8, 'down', 'a'), (9.0, 'up', 'a'), (9.0, 'up', 'w'), (9.2, 'down', 's'),
           (9.35, 'up', 's'), (9.45, 'down', 'd'), (12.0, 'up', 'd'), (12.1, 'down', 'w'), (12.9, 'up', 'w')]
-MEMORY_FREE = [(0.0, 'down', 'w'), (0.8, 'down', 'a'), (9.0, 'up', 'a'), (9.0, 'up', 'w'), (9.2, 'down', 's'),
+MEMORY_FREE = [(0.0, 'down', 'w'), (1.4, 'down', 'a'), (9.0, 'up', 'a'), (9.0, 'up', 'w'), (9.2, 'down', 's'),
                (9.35, 'up', 's'), (9.45, 'down', 'd'), (12.64, 'up', 'd'), (12.74, 'down', 'w'), (13.54, 'up', 'w')]

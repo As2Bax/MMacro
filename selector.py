@@ -20,9 +20,9 @@ COLOURS = {'Radiant Star Drive': (28, 115, 255), 'Infernal Flame Drive': (255, 5
            'Golden Dune Drive': (255, 188, 134), 'Chilling Frost Drive': (158, 236, 255),
            'Abyss Curse Drive': (88, 155, 255), 'Raging Gale Drive': (138, 255, 189),
            'Angelic Hymn Drive': (255, 206, 128)}
-COLOUR_TOL = 12          # Golden Dune and Angelic Hymn are only 18 apart
+COLOUR_TOL = 12          # Golden Dune and Angelic Hymn are close
 EVERY_S = 60 * 60
-RECHARGE_S = 3600        # counts down from an hour
+RECHARGE_S = 3600
 AREA = (0.27, 0.26, 0.73, 0.74)
 OPEN_S = 3.5             # title types in, Drives one by one
 CONFIRM_S = 1.5          # prompt types in, then Confirm grows in
@@ -62,7 +62,7 @@ def read(want=None, picked=None):
         result = [([[px / k, py / k] for px, py in box], text, score) for box, text, score in result or []]
         lines = rows(result, l, t)
     _ref = None
-    title = [q for q in lines if squash(q[0]) == 'biomeselector']
+    title = [q for q in lines if game.fuzzy_same(q[0], 'biome selector')]
     if title:
         x, y, W, H = title[0][1] - l, title[0][2] - t, (r - l) / 0.46, (b - t) / 0.48
         hy, hx = int(0.02 * H) + 2, int(0.45 * 1.75 * min(0.38 * H, 0.38 * W / 1.75))
@@ -211,9 +211,9 @@ def status(lines):
     m = re.search(r'RECHARG\w*\W*(\d{1,3})\s*%', text)
     if m:
         return 'recharging', max(60, (1 - min(100, int(m.group(1))) / 100.0) * RECHARGE_S)
-    if 'UNSTABLE' in text:
+    if game.fuzzy_has(text, 'unstable'):
         return 'unstable', None
-    if 'READY' in text or 'SELECTOR' in text.replace(' ', '') or 'DRIVE' in text:
+    if any(game.fuzzy_has(text, w) for w in ('ready', 'selector', 'drive')):
         return 'ready', None
     return None, None
 
@@ -224,7 +224,7 @@ def close(lines=()):
     if b is None:
         return
     x, y = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
-    title = [l for l in lines if squash(l[0]) == 'biomeselector']
+    title = [l for l in lines if game.fuzzy_same(l[0], 'biome selector')]
     if title and abs(title[0][2] - y) < (b[3] - b[1]) * 1.5:
         aim(x, title[0][2])
     else:
@@ -298,11 +298,11 @@ def use(biome, halt, say):
     hit = find(lines, drive)
     if hit is None and locate(colour) is not None:          # OCR missed it, colour in view
         hit = (drive, int(lx + lw / 2), int(locate(colour)))
-    at, seen = None, [t for t, _, _ in lines if 'rive' in t]
+    at, seen = None, [t for t, _, _ in lines if game.fuzzy_has(t, 'drive')]
     for step in [1] * SCROLLS + [-3 * SCROLLS]:         # down, then back to the top
         if hit is not None:
             break
-        named = [q for q in lines if 'drive' in q[0].lower() and not q[0].lstrip('[').lower().startswith('sys')]
+        named = [q for q in lines if game.fuzzy_has(q[0], 'drive') and not game.fold(q[0]).startswith('sys')]
         at = (named[len(named) // 2][1], named[len(named) // 2][2]) if named else at
         if at is None:
             break
@@ -311,7 +311,7 @@ def use(biome, halt, say):
             shut()
             return 'stopped', None
         lines = read(drive)
-        seen += [t for t, _, _ in lines if 'rive' in t and t not in seen]
+        seen += [t for t, _, _ in lines if game.fuzzy_has(t, 'drive') and t not in seen]
         hit = find(lines, drive)
         if hit is None and locate(colour) is not None:
             hit = (drive, int(lx + lw / 2), int(locate(colour)))

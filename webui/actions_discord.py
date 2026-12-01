@@ -1,0 +1,40 @@
+"""Discord page: send a test. The page shows the result."""
+import itertools
+
+from webui import settings
+from webui.settings import mod
+
+_ids = itertools.count(1)
+
+
+def hook_test(app, args):
+    """Tk send_test embed. Result lands in app._web_hook_test. Never put the URL in the text."""
+    m = mod(app)
+    url = m.clean_url(app.webhook.get())
+    if not url.startswith('https://'):
+        raise ValueError('Add your Discord webhook first')
+    n = next(_ids)
+
+    def done(state, text):
+        app._web_hook_test = {'n': n, 'state': state, 'text': text}  # one assignment, safe from the post thread
+
+    def failed(why):
+        why = why.replace(url, 'the webhook')
+        if 'HTTP Error 404' in why or 'HTTP Error 401' in why:
+            why = "Discord doesn't know this webhook. Copy it again from the channel's settings"
+        done('bad', m.capital(why))
+
+    done('sending', 'Sending a test')
+    m.post_event(url, 'Test from MMacro', 'Your webhook works', m.EMBED_GOOD,
+                 on_ok=lambda: done('ok', 'Test sent to Discord'), on_error=failed)
+    return n
+
+
+def reveal(app, args):
+    """The saved webhook or server link, only when the user presses Show."""
+    if args.get('key') not in settings.SECRET:
+        raise ValueError('unknown setting')
+    return settings.get(app, args['key'])
+
+
+ACTIONS = {'hook_test': hook_test, 'discord.reveal': reveal}

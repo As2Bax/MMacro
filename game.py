@@ -2,12 +2,13 @@
 import atexit
 import ctypes
 import datetime
+import difflib
 import glob
+import io
 import json
 import math
 import os
 import random
-import difflib
 import re
 from urllib.parse import parse_qs, urlsplit
 import subprocess
@@ -110,6 +111,16 @@ def screenshot(name):
         pass
 
 
+def shot_png():
+    """The Roblox client as PNG bytes for a webhook, or None. Never raises."""
+    try:
+        buf = io.BytesIO()
+        Image.fromarray(grab(client_box((0.0, 0.0, 1.0, 1.0)))).save(buf, 'PNG')
+        return buf.getvalue()
+    except Exception:
+        return None
+
+
 # ================================================================ Roblox's log
 LOG_DIR = os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"), "Roblox", "logs")
 RPC_MARKER = "[BloxstrapRPC]"
@@ -200,9 +211,23 @@ def _stat(path, field):
         return 0.0
 
 
+def _alts(key):
+    """Pids or logs of the alt clients multi-account mode runs: never driven, counted or closed here."""
+    m = sys.modules.get('multi_accounts')
+    return {r.get(key) for r in (list(m.RUN.values()) if m else []) if key != 'pid' or _same_client(r)}
+
+
+def _same_client(run):
+    """False once that alt's pid belongs to a newer process (the main's new client, say)."""
+    try:
+        return abs(psutil.Process(run['pid']).create_time() - run['at']) <= 1
+    except (psutil.Error, KeyError, TypeError):
+        return False
+
+
 def player_logs(log_dir=LOG_DIR):
     """Game client logs, newest first."""
-    found = []
+    found, alts = [], _alts('log')
     for d in log_dirs(log_dir):
         try:
             # skip the crash handler's log
@@ -211,7 +236,7 @@ def player_logs(log_dir=LOG_DIR):
                           if e.name.endswith(".log") and "_Player_" in e.name and "CrashHandler" not in e.name]
         except OSError:
             continue
-    return [p for _, p in sorted(found, key=lambda f: f[0], reverse=True) if not tray_log(p)]
+    return [p for _, p in sorted(found, key=lambda f: f[0], reverse=True) if p not in alts and not tray_log(p)]
 
 
 def newest_log(log_dir=LOG_DIR):
@@ -672,11 +697,11 @@ def mine(pid):
 
 
 def find_roblox_window():
-    pids = set()
+    pids, alts = set(), _alts('pid')
     for process in psutil.process_iter(['name']):
         try:
             if ((process.info['name'] or '').lower() in CLIENT_EXES and process.pid != os.getpid()
-                    and mine(process.pid)):
+                    and process.pid not in alts and mine(process.pid)):
                 pids.add(process.pid)
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
             continue
@@ -684,7 +709,8 @@ def find_roblox_window():
     big = lambda w: min(w.dim_win) >= 200 or _minimised(w)
     candidates = [w for w in windows if w.pid in pids and w.status == 'visible' and big(w)]
     if not candidates:     # Store Roblox: match window text
-        candidates = [w for w in windows if w.status == 'visible' and (w.windowtext or '').strip() == 'Roblox' and big(w)]
+        candidates = [w for w in windows if w.status == 'visible' and (w.windowtext or '').strip() == 'Roblox' and big(w)
+                      and w.pid not in alts]
     if not candidates:
         _why_no_window(pids, windows)
         return None
@@ -722,6 +748,23 @@ def _minimised(w):
 
 def foreground_hwnd():
     return u32.GetForegroundWindow() or 0
+
+
+def roblox_in_front():
+    w = roblox_window()
+    return bool(w) and foreground_hwnd() == w
+
+
+class _LastInput(ctypes.Structure):
+    _fields_ = [('cbSize', wintypes.UINT), ('dwTime', wintypes.DWORD)]
+
+
+def user_idle_s():
+    """Seconds since the last key or mouse input on this PC."""
+    li = _LastInput(ctypes.sizeof(_LastInput), 0)
+    if not u32.GetLastInputInfo(ctypes.byref(li)):
+        return 0.0
+    return ((ctypes.windll.kernel32.GetTickCount() - li.dwTime) & 0xFFFFFFFF) / 1000.0
 
 
 def force_foreground(hwnd):
@@ -1051,24 +1094,34 @@ def shut_by_sight():
         pass
 
 
-def close_inventory():
-    """Close the Inventory by its X if it's up. True if it was."""
+def rest():
+    """Leave the pointer on a dead spot, off the side buttons and windows."""
+    import points
+    at = points.centre(FRONT_CLICK)
+    if at is not None:
+        glide(int(at[0]), int(at[1]))
+
+
+def close_inventory(park=True):
+    """Close the Inventory by its X if it's up, then rest the pointer. True if it was up."""
     global _side_open
     _side_open = None
-    if take_foreground() is None or not inventory_open():
+    if take_foreground() is None:
         return False
     import points
-    at = points.centre('inventoryInvClose')       # Aura Storage's X is under it too
-    if at is None:
-        return False
-    print('inventory_close')
-    for _ in range(3):
-        click(*at)
-        time.sleep(0.5)
-        if not inventory_open():
-            return True
-    print('WARN inventory_close_failed tries=3')
-    return True
+    at = points.centre('inventoryInvClose') if inventory_open() else None      # Aura Storage's X is under it too
+    if at is not None:
+        print('inventory_close')
+        for _ in range(3):
+            click(*at)
+            time.sleep(0.5)
+            if not inventory_open():
+                break
+        else:
+            print('WARN inventory_close_failed tries=3')
+    if park:
+        rest()                                  # a toggle-shut leaves it on the side button
+    return at is not None
 
 
 # ================================================================ staying connected
@@ -1077,6 +1130,7 @@ JOIN_S = 150.0
 JOIN_SLOW_S = 300.0      # some clients take minutes to join
 START_S = 60.0           # no Roblox this long: retry
 READY_S = 90.0
+LOAD_S = 300.0          # from launch: slow PCs show Play 2-3 min after the join
 JOIN_SETTLE_S = 8.0
 PLAY_POINT = (("play", "Play button on the title screen"),)
 # built-in spots; a calibrated one wins
@@ -1347,10 +1401,10 @@ def press_play(watch, stop=lambda: False, say=lambda m: None, timeout=90.0, play
 
 def roblox_processes():
     """Roblox client processes in this session, by exact exe name."""
-    out = []
+    out, alts = [], _alts('pid')
     for p in psutil.process_iter(['name']):
         try:
-            if (p.info['name'] or '').lower() in CLIENT_EXES and p.pid != os.getpid() and mine(p.pid):
+            if (p.info['name'] or '').lower() in CLIENT_EXES and p.pid != os.getpid() and p.pid not in alts and mine(p.pid):
                 out.append(p)
         except psutil.Error:
             continue
@@ -1359,9 +1413,10 @@ def roblox_processes():
 
 def roblox_starting():
     """Any Roblox exe of ours running: client, launcher or installer."""
+    alts = _alts('pid')
     for p in psutil.process_iter(['name']):
         try:
-            if (p.info['name'] or '').lower().startswith('roblox') and mine(p.pid):
+            if (p.info['name'] or '').lower().startswith('roblox') and p.pid not in alts and mine(p.pid):
                 return True
         except psutil.Error:
             continue
@@ -1543,7 +1598,7 @@ def rejoin(link, say=lambda m: None, stop=lambda: False, log_dir=None, browser=F
         target = link.strip()
     log_dir = log_dir or LOG_DIR
     if frozen:
-        say('close_roblox reason="frozen or last try failed"')
+        say('close_roblox reason="%s"' % (frozen if isinstance(frozen, str) else 'frozen or last try failed'))
         if not close_roblox():
             say('ERROR close_roblox_failed wait_s=15')
             return False
@@ -1553,6 +1608,8 @@ def rejoin(link, say=lambda m: None, stop=lambda: False, log_dir=None, browser=F
         if came_back(log_dir, stop, REJOIN_GRACE_S):
             say('self_rejoined')
             return True
+        if stop():
+            return False        # Stop pressed while waiting: leave their Roblox open
     if roblox_running():
         # a second client won't join beside a stuck one
         say('close_roblox reason="before reopen"')
@@ -1601,14 +1658,15 @@ def _join(watch, stop, say, tab, join_s=JOIN_S):
             if not started:
                 say('ERROR roblox_not_started wait_s=%d' % START_S)
                 return False
+        load_left = max(90.0, t0 + LOAD_S - time.monotonic())
         if find_play() is not None:
-            if not press_play(watch, stop, say, play_due=play_due, presses=presses):
+            if not press_play(watch, stop, say, timeout=load_left, play_due=play_due, presses=presses):
                 say('ERROR game_not_started after=play_seen')
                 return False
             return not stop()
         if joined_at is not None and (watch.in_menu or watch.aura is not None or now - joined_at > READY_S):
             if not in_game(watch):
-                if not press_play(watch, stop, say, play_due=play_due, presses=presses):
+                if not press_play(watch, stop, say, timeout=load_left, play_due=play_due, presses=presses):
                     say('ERROR game_not_started after=joined')
                     return False
                 return not stop()
@@ -1795,10 +1853,22 @@ def fuzzy_same(a, b, cutoff=0.8):
     return bool(a) and difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= cutoff
 
 
+def landed(read, term):
+    """Does the search box show `term`? A cut-off read ('strong' for strange controller) counts too."""
+    return read is not None and (fuzzy_has(read, term) or (len(fold(read)) >= 5 and fuzzy_has(term, read)))
+
+
+def name_is(read, term):
+    """Is a screen-read item name `term`, whole? Look-alikes and spaces don't count, one odd letter may;
+    a longer or shorter name (II for I, One-time ...) never passes."""
+    a, b = fold(read), fold(term)
+    return bool(b) and len(a) == len(b) and sum(x != y for x, y in zip(a, b)) <= (len(b) >= 8)
+
+
 def paste_term(term, clear=True):
     """Clear the focused box and paste `term`, restoring the clipboard; typed if the clipboard can't be had."""
-    saved = _clip_save()
-    if saved is None or not _clip_set([(13, (term + '\0').encode('utf-16-le')), (CLIP_PRIVATE, b'\0')]):  # CF_UNICODETEXT
+    saved = _clip_try(_clip_save)
+    if saved is None or not _clip_try(_clip_set, [(13, (term + '\0').encode('utf-16-le')), (CLIP_PRIVATE, b'\0')]):
         return _type_keys(term, clear)
     try:
         if clear:
@@ -1816,10 +1886,20 @@ def paste_term(term, clear=True):
             up('ctrl')
         held(PASTE_READ_S)                      # a lagging game takes Ctrl+V late, then pastes whatever is there
     finally:
-        _clip_set(saved)
+        _clip_try(_clip_set, saved)
 
 
 PASTE_READ_S = 0.5
+CLIP_WAIT_S = 1.0        # a busy or hung program that owns the clipboard can block it for minutes
+
+
+def _clip_try(fn, *a):
+    """fn(*a) on a side thread; None if it fails or hasn't returned in CLIP_WAIT_S (it finishes by itself)."""
+    out = []
+    t = threading.Thread(target=lambda: out.append(fn(*a)), daemon=True)
+    t.start()
+    t.join(CLIP_WAIT_S)
+    return out[0] if out else None
 
 
 def trim_memory():
@@ -1851,7 +1931,8 @@ MERCHANT_POINTS = (
     ('merchantShopCloseButton', 'Merchant shop: close (X)'),
 )
 BUILT_IN.update({name: name for name, _ in FISH_POINTS + MERCHANT_POINTS})
-BUILT_IN.update({'daily_claim': 'dailyRewardsClaimButton', 'daily_close': 'dailyRewardsCloseButton'})
+BUILT_IN.update({'daily_claim': 'dailyRewardsClaimButton', 'daily_close': 'dailyRewardsCloseButton',
+                 'contract': 'dialogueChoice[1 of 3]'})     # Eden's Contract sits where Jake's Open does
 DAILY_WAIT_S = 2.0
 
 
@@ -1899,21 +1980,32 @@ def shut_daily():
     return daily_state() is not None and bool(daily_by_clicks())
 
 
-def item_pass(say=print, terms=(BR, SC)):
-    """Use one of each item in `terms` in one Inventory visit; None if the Inventory couldn't be seen."""
-    if stopped():
+ITEM_PASS_S = 90.0       # a whole SC + BR visit; then the Inventory is shut and the run goes on
+
+
+def item_pass(say=print, terms=(BR, SC), held=lambda: None):
+    """Use one of each item in `terms` in one Inventory visit; None if the Inventory couldn't be seen.
+    held() names a biome that must not be rerolled: checked before each Use (a BR can roll one)."""
+    if stopped() or held():
         return []
     if not steady_front():
         say('WARN item_pass_skipped reason="Roblox not staying in front" used=[]')
         return None
     paced(SETTLE_S)
     used, unseen = [], True
+    end = time.monotonic() + ITEM_PASS_S * LIMIT
+    late = lambda: stopped() or time.monotonic() > end
     if open_by_click('inventory', stopped) and not stopped() and press_point('items', settle=0.3):
         unseen = False
         for term in terms:
-            if stopped():
+            if late():
+                if not stopped():
+                    say('WARN item_pass_timeout s=%d then=close' % (ITEM_PASS_S * LIMIT))
                 break
-            slot = search_item(term, say, stopped, paced)        # reopens Inventory if Use shut it
+            slot = None if held() else search_item(term, say, late, paced)    # reopens Inventory if Use shut it
+            if held():
+                say('item_held term="%s" biome="%s"' % (term, held()))
+                break
             if slot is not None and not stopped() and press_use(slot):
                 say('item_used term="%s" slot=%d' % (term, slot + 1))
                 used.append(term)
@@ -2213,19 +2305,23 @@ def amount_one():
     return len(strokes) == 1 and strokes[0] < 0.45 * tall
 
 
-def use_one():
-    """Set the Use amount to 1. False if it doesn't read 1 after, or the Inventory went away."""
+def use_one(n=1):
+    """Set the Use amount to n (a 1 is checked by sight). False if a 1 doesn't read 1, or the Inventory went away."""
     import points
     if not inventory_shown():
         return False
-    if amount_one():
+    if n == 1 and amount_one():
         return True
     if not points.click('inventoryUseAmount', 0.1):
         return False
     for key in (Key.backspace, Key.delete):
         for _ in range(8):
             tap(key, hold=0.01, gap=0.01)
-    type_char('1')
+    for ch in str(n):
+        type_char(ch)
+    if n > 1:
+        paced(0.1)
+        return inventory_shown()
     return until(amount_one, 0.1, 2.0, paced) and inventory_shown()
 
 
@@ -2346,14 +2442,15 @@ def press_use(slot, settle=0.25, halt=stopped):
     return not halt()
 
 
-def use_slot(slot, say, settle=0.25, halt=stopped, ours=False):
-    """Pick search result `slot` (0 or 1), set the amount to 1, press Use. True only once the slot shows one fewer."""
+def use_slot(slot, say, settle=0.25, halt=stopped, ours=False, n=1):
+    """Pick search result `slot` (0 or 1), set the amount to n, press Use. True only once the slot changes."""
     return use_picked(lambda s: press_point('slot%d' % (slot + 1), settle=s), lambda: slot_look(slot), say, settle, halt,
-                      ours)
+                      ours, n)
 
 
-def use_picked(pick, look, say, settle=0.25, halt=stopped, ours=False):
-    """Pick a slot, set the amount to 1, press Use; True once look() changes. ours: reuse our last pick."""
+def use_picked(pick, look, say, settle=0.25, halt=stopped, ours=False, n=1):
+    """Pick a slot, set the amount to n, press Use; True once look() changes. ours: reuse our last pick.
+    More than 1 that does nothing is refused (more than owned or than one Use takes): False at once."""
     for go in range(USE_TRIES):
         if halt() or not reopened(halt):
             return False
@@ -2367,12 +2464,12 @@ def use_picked(pick, look, say, settle=0.25, halt=stopped, ours=False):
             if inventory_shown():
                 return False
             continue
-        if not use_one():
+        if not use_one(n):
             continue
         before = steady(look)
         if before is None or not use_lit():
             continue
-        if not press_point('use', settle=0.4):
+        if halt() or not press_point('use', settle=0.4):        # looked again right before Use
             return False
         taken = use_taken(look, before)
         if taken == 'gone':
@@ -2388,6 +2485,9 @@ def use_picked(pick, look, say, settle=0.25, halt=stopped, ours=False):
         if taken == 'gone':
             say('ERROR use_failed reason="Inventory shut after Use, would not reopen" attempt=%d/%d' % (go + 1, USE_TRIES))
             return False
+        if n > 1:
+            say('WARN use_refused amount=%d' % n)
+            return False
         say('WARN use_retry reason="Use did nothing" attempt=%d/%d' % (go + 1, USE_TRIES))
     say('ERROR use_failed tries=%d' % USE_TRIES)
     return False
@@ -2397,9 +2497,15 @@ def search_item(term, say, halt, wait, tries=SEARCH_TRIES):
     """Type `term` in the Inventory search and return the slot to use (read the same twice), or None."""
     global _searched
     _searched = None
+    keys = False                                # paste first; typed once a paste didn't show in the box
+    loose = False                               # the exact name found nothing: whole-name reads pick the slot
+    end_all = time.monotonic() + SEARCH_S * LIMIT
     for go in range(tries):
         again = 'retry' if go < tries - 1 else 'give_up'
         if halt():
+            return None
+        if time.monotonic() > end_all:
+            say('WARN item_search_timeout term="%s" s=%d' % (term, SEARCH_S * LIMIT))
             return None
         if not inventory_shown() and not reopened(halt):
             say('ERROR item_search_failed term="%s" reason="Inventory gone, would not reopen"' % term)
@@ -2410,25 +2516,68 @@ def search_item(term, say, halt, wait, tries=SEARCH_TRIES):
             return None
         if not inventory_shown():
             continue
-        type_term(exact(term))
+        (_type_keys if keys else type_term)(exact(term)[1:-1] if loose else exact(term))
         wait(0.6)
         slot, colours = None, []
         end = time.monotonic() + RESULTS_S * LIMIT
+        pick = (lambda: _named_pick(term)) if loose else (lambda: find_item(term))
         while not halt():
-            slot, colours = find_item(term)
+            slot, colours = pick()
             if slot is not None:
                 wait(0.3)
-                if find_item(term)[0] == slot:  # grid may still redraw
+                if pick()[0] == slot:           # grid may still redraw
                     _searched = term
+                    if loose:
+                        say('item_search_loose term="%s" slot=%d' % (term, slot + 1))
                     return slot
             if time.monotonic() >= end or colours == ['no Inventory']:
                 break
             wait(0.4)
         if halt():
             return None
-        say('WARN item_search term="%s" results=[%s]%s attempt=%d/%d next=%s'
-            % (term, ','.join(colours), '' if colours else ' slot_spots=false', go + 1, tries, again))
+        seen = search_text()                    # no focus or a lost paste leaves the box without it
+        keys = keys or not landed(seen, term)
+        say('WARN item_search term="%s" results=[%s]%s box="%s" attempt=%d/%d next=%s%s%s'
+            % (term, ','.join(colours), '' if colours else ' slot_spots=false', '?' if seen is None else seen,
+               go + 1, tries, again, ' typed' if keys else '', ' loose' if loose else ''))
+        loose = loose or landed(seen, term)     # the name was in the box and still nothing usable
     return None
+
+
+def slot_name(slot):
+    """Screen-read name in search result `slot` (0 or 1); '' if there's no item box there."""
+    a, b = point_at('slot1'), point_at('slot2')
+    if a is None or b is None:
+        return ''
+    left, top, _, _ = _window_rect()
+    rgb = _grab_window()
+    pitch = math.hypot(b[0] - a[0], b[1] - a[1])
+    x, y = int((a, b)[slot][0] - left), int((a, b)[slot][1] - top)
+    if not has_box((x, y), rgb, pitch):
+        return ''
+    import merchant
+    crop = rgb[max(0, y - int(0.25 * pitch)):y + int(0.2 * pitch), max(0, x - int(0.45 * pitch)):x + int(0.45 * pitch)]
+    return ' '.join(merchant.read_lines(crop))     # name only: the xN count sits lower
+
+
+def _named_pick(term):
+    """find_item for a loose search: the slot whose whole name reads `term`, and (SC/BR...) whose colour fits."""
+    slot, colours = find_item(term)
+    named = next((s for s in (0, 1) if name_is(slot_name(s), term)), None)
+    return (named if term not in NAME_COLOURS or slot == named else None), colours
+
+
+SEARCH_S = 40.0          # one item's search, all tries
+
+
+def search_text():
+    """What the Inventory search box reads, or None if it can't be read."""
+    try:
+        import merchant, points
+        b = points.box('inventorySearchContent')
+        return None if b is None else ' '.join(merchant.read_lines(grab(b)))
+    except Exception:
+        return None
 
 
 def until(check, first, most, wait):
@@ -2486,16 +2635,17 @@ def open_by_click(name, halted=lambda: False):
     global _side_open
     if _side_open == name and inventory_open():
         return True
-    close_inventory()
+    close_inventory(park=False)
     for _ in range(OPEN_TRIES):
         if halted() or not press_point(name, settle=0.4):
-            return False
+            break
         if not window_seen():
             paced(OPEN_WAIT)
             if not (window_seen() or not sees_windows()):
                 continue
         _side_open = name
         return True
+    rest()
     return False
 
 

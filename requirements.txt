@@ -5,3 +5,4 @@ psutil>=5.9
 mousekey>=1.0
 opencv-python>=4.8
 rapidocr_onnxruntime>=1.4,<1.5
+pywebview==6.2.1

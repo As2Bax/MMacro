@@ -25,7 +25,7 @@ def looks_like(slot, name):
 
 
 def use(name, want, halt, say):
-    """Use up to `want` of potion `name` one at a time; returns how many were used."""
+    """Use up to `want` of potion `name` in as few Uses as the game takes; returns how many were used."""
     if game.take_foreground() is None or not game.open_by_click('inventory', halt):
         say('ERROR inventory_open_failed potion="%s"' % name)
         return 0
@@ -43,12 +43,18 @@ def use(name, want, halt, say):
         if not halt():
             say('potion_not_found potion="%s"' % name)
         return 0
+    assert game._searched == name.lower(), (game._searched, name)       # only spends what was searched
     n = max(0, min(want, MAX_USES))
-    used = 0
-    while used < n and not halt():
-        if not game.use_slot(slot, say, 0.3, halt, ours=used > 0):      # False once none are left
-            break
-        used += 1
-        game.paced(GAP_S)
+    used, chunk, ours = 0, n, False
+    while used < n and chunk and not halt():        # all at once; a refused amount is halved
+        chunk = min(chunk, n - used)
+        if game.use_slot(slot, say, 0.3, halt, ours=ours, n=chunk):
+            used += chunk
+            game.paced(GAP_S)
+        elif chunk > 1 and not halt() and game.use_lit():     # refused, still picked
+            chunk //= 2
+        else:
+            break                                   # none left, or Use won't take
+        ours = True
     say('potion_used potion="%s" n=%d asked=%d' % (name, used, n))
     return used

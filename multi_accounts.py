@@ -1,0 +1,438 @@
+"""Several Roblox accounts at once: saved sign-ins, launch into one server, keep them running."""
+import base64
+import ctypes
+import http.client
+import json
+import os
+import random
+import re
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from ctypes import wintypes
+
+import psutil
+
+import game
+
+PATH = os.path.join(game.APP_DIR, 'accounts.json')
+UA = 'Roblox/WinInet'
+PLAYER = 'robloxplayerbeta.exe'
+STAGGER_S = 8.0          # between launches
+RETRY_S = 60.0           # after a failed launch
+POLL_S = 5.0
+JOIN_S = 360.0           # open this long and never in the server: start it again
+RUN = {}                 # user_id -> {'pid', 'log', 'pos', 'at', 'in'}: clients we launched
+RESTARTS = {}            # user_id -> times keep() started it again, this macro run
+RUN_PATH = os.path.join(game.APP_DIR, 'alts_running.json')     # RUN, kept across restarts
+_mutex = None
+_launching = threading.Lock()
+
+
+class _Blob(ctypes.Structure):
+    _fields_ = [('n', wintypes.DWORD), ('p', ctypes.POINTER(ctypes.c_char))]
+
+
+def _dpapi(data, enc):
+    f = ctypes.windll.crypt32.CryptProtectData if enc else ctypes.windll.crypt32.CryptUnprotectData
+    src, out = _Blob(len(data), ctypes.cast(ctypes.create_string_buffer(data, len(data)), ctypes.POINTER(ctypes.c_char))), _Blob()
+    if not f(ctypes.byref(src), None, None, None, None, 0x1, ctypes.byref(out)):    # UI_FORBIDDEN
+        raise OSError('Windows could not %s a saved sign-in' % ('lock' if enc else 'unlock'))
+    try:
+        return ctypes.string_at(out.p, out.n)
+    finally:
+        ctypes.windll.kernel32.LocalFree(out.p)
+
+
+def lock(cookie):
+    return 'dpapi:' + base64.b64encode(_dpapi(cookie.encode(), True)).decode()
+
+
+def unlock(text):
+    if not (text or '').startswith('dpapi:'):
+        return ''            # never trust a plain one on disk
+    try:
+        return _dpapi(base64.b64decode(text[6:]), False).decode()
+    except (OSError, ValueError):
+        return ''            # other Windows user / PC: sign in again
+
+
+def clean_cookie(value):
+    """Raw .ROBLOSECURITY value from a pasted cookie, header or 'name=value; ...' line."""
+    s = (value or '').strip()
+    i = s.lower().find('roblosecurity=')
+    if i != -1:
+        s = s[i + len('roblosecurity='):]
+    s = re.sub(r'\s+', '', s.split(';', 1)[0]).strip('"\'')
+    return s if re.fullmatch(r'[!-~]+', s) else ''      # header-safe or nothing
+
+
+def load():
+    try:
+        with open(PATH, encoding='utf-8') as f:
+            rows = json.load(f)
+    except (OSError, ValueError):
+        return []
+    return [dict(r, cookie=unlock(r.get('cookie'))) for r in rows if isinstance(r, dict)]
+
+
+def save(accounts):
+    os.makedirs(os.path.dirname(PATH), exist_ok=True)
+    rows = [{'name': a.get('name', ''), 'user_id': str(a.get('user_id', '')), 'cookie': lock(a['cookie']) if a.get('cookie') else '',
+             'main': bool(a.get('main')), 'on': bool(a.get('on', True)), **({'link': a['link']} if a.get('link') else {})}
+            for a in accounts]
+    tmp = PATH + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(rows, f, indent=1)
+    os.replace(tmp, PATH)
+
+
+def _http(url, cookie=None, body=None, csrf=''):
+    """(status, headers, json or None, fresh cookie). Never puts the cookie in an error."""
+    head = {'User-Agent': UA, 'Referer': 'https://www.roblox.com/', 'Accept': 'application/json'}
+    if cookie:
+        head['Cookie'] = '.ROBLOSECURITY=' + cookie
+    if csrf:
+        head['X-CSRF-TOKEN'] = csrf
+    data = None if body is None else json.dumps(body).encode()
+    if data is not None:
+        head['Content-Type'] = 'application/json'
+    req = urllib.request.Request(url, data=data, headers=head, method='GET' if data is None else 'POST')
+    try:
+        r = urllib.request.urlopen(req, timeout=15)
+    except urllib.error.HTTPError as e:
+        r = e
+    except ValueError:                                     # bad header text: its message holds the cookie
+        raise OSError('that sign-in has a bad character, add the account again') from None
+    except (OSError, http.client.HTTPException) as e:
+        raise OSError('Roblox did not answer (%s)' % type(e).__name__) from None
+    with r:
+        try:
+            raw = r.read()
+        except (OSError, http.client.HTTPException) as e:      # cut-off answer: not OSError, would end keep()
+            raise OSError('Roblox did not answer (%s)' % type(e).__name__) from None
+        fresh = cookie
+        for c in r.headers.get_all('Set-Cookie') or []:
+            if c.lower().startswith('.roblosecurity='):
+                fresh = clean_cookie(c) or cookie
+        try:
+            parsed = json.loads(raw) if raw else None
+        except ValueError:
+            parsed = None
+        return r.status, r.headers, parsed, fresh
+
+
+def _post_csrf(url, cookie, body=None):
+    """POST, redoing it once with the token a 403 hands back."""
+    status, head, data, cookie = _http(url, cookie, {} if body is None else body)
+    if status == 403 and head.get('x-csrf-token'):
+        status, head, data, cookie = _http(url, cookie, {} if body is None else body, csrf=head['x-csrf-token'])
+    return status, head, data, cookie
+
+
+def whoami(cookie):
+    status, _, data, _ = _http('https://users.roblox.com/v1/users/authenticated', cookie)
+    if status != 200 or not data or 'id' not in data:
+        raise ValueError('that sign-in was refused (HTTP %s)' % status)
+    return str(data['id']), data.get('name') or str(data['id'])
+
+
+def add(cookie):
+    """Save an account from its .ROBLOSECURITY cookie; same user = cookie replaced."""
+    cookie = clean_cookie(cookie)
+    if not cookie:
+        raise ValueError('no cookie given')
+    uid, name = whoami(cookie)
+    accounts = [a for a in load() if a.get('user_id') != uid]
+    acct = {'name': name, 'user_id': uid, 'cookie': cookie, 'main': not any(a.get('main') for a in accounts), 'on': True}
+    save(accounts + [acct])
+    return acct
+
+
+def remove(user_id):
+    accounts = [a for a in load() if a.get('user_id') != str(user_id)]
+    if accounts and not any(a.get('main') for a in accounts):
+        accounts[0]['main'] = True
+    save(accounts)
+    return accounts
+
+
+def import_ram(port=7963, password=''):
+    """Pull accounts from Roblox Account Manager's local web server (needs 'Allow GetCookie'). Returns how many."""
+    url = 'http://127.0.0.1:%d/GetAccountsJson?IncludeCookies=true' % int(port)
+    if password:
+        url += '&Password=' + urllib.parse.quote(password)
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'MMacro'}), timeout=15) as r:
+            rows = json.loads(r.read() or b'[]')
+    except (OSError, ValueError):
+        raise OSError('Roblox Account Manager did not answer on port %d (is its web server on?)' % int(port)) from None
+    accounts = load()
+    have = {a['user_id']: a for a in accounts}
+    n = 0
+    for row in rows if isinstance(rows, list) else []:
+        uid, cookie = str(row.get('UserID') or ''), clean_cookie(row.get('Cookie'))
+        if not uid or not cookie:
+            continue
+        if uid in have:
+            have[uid]['cookie'] = cookie
+        else:
+            accounts.append({'name': row.get('Username') or uid, 'user_id': uid, 'cookie': cookie,
+                             'main': not any(a.get('main') for a in accounts), 'on': True})
+        n += 1
+    save(accounts)
+    return n
+
+
+def hold_mutex():
+    """Hold Roblox's one-client lock so more clients can open. Call before the first client starts."""
+    global _mutex
+    if not _mutex:
+        _mutex = ctypes.windll.kernel32.CreateMutexW(None, True, 'ROBLOX_singletonEvent') or None
+    return bool(_mutex)
+
+
+def target(link_or_place, cookie=None):
+    """(place_id, link_code or '') from a game / private / share link or a bare place id."""
+    s = str(link_or_place or '').strip()
+    if s.isdigit():
+        return s, ''
+    deep = game.deeplink(game.tidy_link(s)) or ''
+    m = re.search(r'placeId=(\d+)(?:&linkCode=(\w+))?', deep)
+    if m:
+        return m.group(1), m.group(2) or ''
+    m = re.search(r'share_links\?code=(\w+)', deep)
+    if not m:
+        raise ValueError('not a Roblox game or private server link')
+    if not cookie:
+        raise ValueError('a share link needs a signed-in account to open')
+    status, _, data, _ = _post_csrf('https://apis.roblox.com/sharelinks/v1/resolve-link', cookie,
+                                    {'linkId': m.group(1), 'linkType': 'Server'})
+    invite = (data or {}).get('privateServerInviteData') or {}
+    if status != 200 or not invite.get('linkCode'):
+        raise ValueError('that share link could not be opened (HTTP %s)' % status)
+    return str(invite.get('placeId')), invite['linkCode']
+
+
+def ticket(account):
+    """One-use sign-in ticket. Saves a cookie Roblox rotates into account['cookie']."""
+    status, head, _, fresh = _post_csrf('https://auth.roblox.com/v1/authentication-ticket', account['cookie'])
+    account['cookie'] = fresh
+    t = head.get('rbx-authentication-ticket')
+    if not t:
+        raise ValueError('%s: sign-in refused (HTTP %s), add the account again' % (account.get('name'), status))
+    return t
+
+
+def player_uri(tick, place, code=''):
+    req = 'RequestPrivateGame&placeId=%s&linkCode=%s' % (place, code) if code else 'RequestGame&placeId=%s' % place
+    return ('roblox-player:1+launchmode:play+gameinfo:%s+launchtime:%d+browsertrackerid:%d'
+            '+placelauncherurl:https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=%s'
+            '+robloxLocale:en_us+gameLocale:en_us') % (tick, time.time() * 1000, random.randint(10 ** 11, 10 ** 12 - 1), req)
+
+
+def _players():
+    out = {}
+    for p in game.roblox_processes():
+        try:
+            if p.name().lower() == PLAYER:
+                out[p.pid] = p.create_time()
+        except psutil.Error:
+            continue
+    return out
+
+
+def _ours(pid, mark):
+    try:
+        return mark in ' '.join(psutil.Process(pid).cmdline())
+    except psutil.Error:
+        return False
+
+
+def _new_pid(before, t0, mark, wait=60.0, stable=3.0):
+    """New client pid that lives `stable` s (the first one can hand off to a second).
+    One started with `mark` in its command line first: the main's client may restart at the same time."""
+    end, pick, since = time.monotonic() + wait, None, 0.0
+    while time.monotonic() < end:
+        now = _players()
+        if pick not in now:
+            fresh = [p for p, ct in now.items() if p not in before and ct >= t0 - 2]
+            fresh = [p for p in fresh if _ours(p, mark)] or fresh
+            pick, since = (max(fresh, key=now.get), time.monotonic()) if fresh else (None, 0.0)
+        elif time.monotonic() - since >= stable:
+            return pick
+        time.sleep(0.5)
+    return pick if pick in _players() else None
+
+
+def save_run():
+    try:
+        tmp = RUN_PATH + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump({uid: dict(r) for uid, r in list(RUN.items())}, f)
+        os.replace(tmp, RUN_PATH)
+    except OSError:
+        pass
+
+
+def restore_run():
+    """Clients a previous macro run launched that still live (same pid and start time)."""
+    try:
+        with open(RUN_PATH, encoding='utf-8') as f:
+            rows = json.load(f)
+    except (OSError, ValueError):
+        return
+    for uid, r in (rows.items() if isinstance(rows, dict) else ()):
+        try:
+            p = psutil.Process(int(r['pid']))
+            if p.name().lower() == PLAYER and abs(p.create_time() - float(r['at'])) <= 1:
+                RUN[str(uid)] = {'pid': int(r['pid']), 'log': r.get('log'), 'pos': int(r.get('pos') or 0), 'at': float(r['at']),
+                                 'in': bool(r.get('in', True))}
+        except (psutil.Error, KeyError, TypeError, ValueError, AttributeError):
+            continue
+
+
+def claim_log(t0):
+    """Client log born nearest after t0 (client start) that no other account has; never a later one (the main's)."""
+    taken = {r.get('log') for r in RUN.values()}
+    near = [(game._stat(p, 'st_ctime') - t0, p) for p in game.player_logs() if p not in taken]
+    near = [n for n in near if 0 <= n[0] <= 120]       # born before t0 = another client's
+    return min(near)[1] if near else None
+
+
+def launch(account, link_or_place):
+    """Start a client signed in as `account` in that server. Returns its pid (also kept in RUN).
+    One at a time: a keeper from a run just stopped may still be launching the same account."""
+    with _launching:
+        uid = str(account['user_id'])
+        if uid in RUN:
+            return RUN[uid]['pid']
+        return _launch(account, link_or_place, uid)
+
+
+def _launch(account, link_or_place, uid):
+    place, code = target(link_or_place, account.get('cookie'))
+    uri = player_uri(ticket(account), place, code)
+    hold_mutex()
+    before, t0 = set(_players()), time.time()
+    mark = 'browsertrackerid:' + uri.split('browsertrackerid:')[1].split('+')[0]
+    try:
+        os.startfile(uri)
+    except OSError:
+        raise OSError('Roblox is not installed or would not start') from None     # the error text holds the ticket
+    pid = _new_pid(before, t0, mark)    # ponytail: ignores halt, stopping mid-wait would leave an untracked client
+    if not pid:
+        raise OSError('%s: no Roblox window came up' % account.get('name'))
+    at = _players().get(pid, t0)        # client start time, to spot a reused pid
+    RUN[uid] = {'pid': pid, 'log': claim_log(at), 'pos': 0, 'at': at, 'in': False}
+    save_run()
+    return pid
+
+
+def account_of(pid):
+    return next((uid for uid, r in RUN.items() if r['pid'] == pid), None)
+
+
+def lost(run):
+    """Why this client needs starting again, or None."""
+    try:
+        p = psutil.Process(run['pid'])
+        if p.name().lower() != PLAYER or abs(p.create_time() - run['at']) > 1:
+            return 'closed'
+    except psutil.Error:
+        return 'closed'
+    stuck = None if run.get('in', True) or time.time() - run['at'] < JOIN_S else 'never got into the server'
+    if not run.get('log'):
+        run['log'] = claim_log(run['at'])
+        if run['log']:
+            save_run()
+        return stuck
+    try:
+        with open(run['log'], 'rb') as f:
+            f.seek(run['pos'])
+            data = f.read()
+            data = data[:data.rfind(b'\n') + 1]        # half-written line: next time
+            run['pos'] += len(data)
+    except OSError:
+        return stuck
+    for line in data.decode('utf-8', 'replace').splitlines():
+        if game.GAME_OUTPUT in line:
+            continue
+        if any(k in line for k in game.LOST):
+            return 'disconnected'
+        if not run.get('in', True) and any(k in line for k in game.JOINED):
+            run['in'], stuck = True, None
+            save_run()
+    return stuck
+
+
+def kill(uid):
+    run = RUN.pop(uid, None)
+    if run:
+        save_run()
+        try:
+            p = psutil.Process(run['pid'])
+            if abs(p.create_time() - run['at']) <= 1:     # same client, not a reused pid
+                p.kill()
+        except psutil.Error:
+            pass
+
+
+def keep(accounts, link, halt, say=print, limit=4, stagger=None, spares=False, max_age_h=0):
+    """Thread body: keep every 'on' account in the server, main first, at most `limit` clients.
+    spares: running ones keep their place and one that will not start gives its place to the next.
+    max_age_h: a client open this many hours is started again (0 = never)."""
+    failed, over = {}, set()
+    stagger = STAGGER_S if stagger is None else stagger
+    hold_mutex()
+    while not halt():
+        on = sorted((a for a in accounts if a.get('on') and a.get('cookie')), key=lambda a: not a.get('main'))
+        pool, now = on, time.time()
+        if spares:
+            pool = sorted((a for a in on if now >= failed.get(str(a['user_id']), 0)), key=lambda a: str(a['user_id']) not in RUN)
+        want = [str(a['user_id']) for a in pool][:max(0, int(limit))]
+        left_out = {a['name'] for a in on if str(a['user_id']) not in want}
+        if left_out - over:
+            say('%s %s' % (', '.join(sorted(left_out - over)),
+                           'waiting as spares' if spares else 'not started: the window limit is %d' % int(limit)))
+        over = left_out
+        for uid in list(RUN):
+            why = lost(RUN[uid]) if uid in want else 'not wanted'
+            if not why and max_age_h and time.time() - RUN[uid]['at'] >= max_age_h * 3600:
+                why = 'ran %g h' % max_age_h
+            if why:
+                if why != 'not wanted':
+                    RESTARTS[uid] = RESTARTS.get(uid, 0) + 1
+                    say('%s %s, starting it again' % (next((a['name'] for a in on if str(a['user_id']) == uid), uid), why))
+                kill(uid)
+        for a in on:
+            uid = str(a['user_id'])
+            if halt() or uid not in want or uid in RUN or time.time() < failed.get(uid, 0):
+                continue
+            old = a['cookie']
+            try:
+                say('Starting %s' % a['name'])
+                launch(a, a.get('link') or link)
+                failed.pop(uid, None)
+            except (OSError, ValueError) as e:
+                say(str(e))
+                failed[uid] = time.time() + RETRY_S
+            except Exception as e:                      # type only: the text may hold a ticket
+                say('%s: could not start (%s)' % (a['name'], type(e).__name__))
+                failed[uid] = time.time() + RETRY_S
+            if a['cookie'] != old:
+                try:
+                    save(accounts)
+                except OSError:
+                    say('%s: new sign-in not saved' % a['name'])
+            end = time.monotonic() + stagger
+            while not halt() and time.monotonic() < end:
+                time.sleep(0.5)
+        end = time.monotonic() + POLL_S
+        while not halt() and time.monotonic() < end:
+            time.sleep(0.5)
+
+
+restore_run()

@@ -1,11 +1,13 @@
 """Auto merchant: teleport to it when it arrives, read its shop with OCR, buy what's on the list."""
 import difflib
+import gc
 import re
 import time
 
 import cv2
 import numpy as np
 
+import autocorrect
 import game
 import points
 
@@ -18,7 +20,7 @@ KNOWN_ITEMS = [
     "Rune of Wind", "Rune of Frost", "Rune of Rainstorm", "Rune of Hell",
     "Rune of Galaxy", "Rune of Corruption", "Rune of Nothing", "Rune of Everything",
     "Strange Potion I", "Strange Potion II", "Oblivion Potion",
-    "Potion of Bound", "Merchant Tracker", "Heavenly Potion",
+    "Potion of Bound", "Merchant Tracker", "Heavenly Potion", "Strange Controller II",
 ]
 SLOTS = 5
 TELEPORT_S = 3.0         # after Use, until in talk range
@@ -29,6 +31,7 @@ OCR_THREADS = 2          # as accurate as 4, less CPU
 
 _reader = None
 _reader_used = 0.0
+panel_read = ''
 
 
 def wanted_from_text(text):
@@ -77,6 +80,12 @@ def identify(text, names):
     return name
 
 
+def list_name(name):
+    """A buy-list entry as the shop names it: 'strange potion 2' -> 'Strange Potion II'."""
+    name = re.sub(r'\s([123])$', lambda m: ' ' + 'I' * int(m.group(1)), ' '.join(name.split()))
+    return identify(name, KNOWN_ITEMS) or name
+
+
 def _identify(text, names):
     best, score = None, 0.0
     for name in sorted(names, key=len, reverse=True):
@@ -92,6 +101,7 @@ def _identify(text, names):
 
 
 def reader():
+    """RapidOCR reader; its lines come back with autocorrect applied."""
     global _reader, _reader_used
     _reader_used = time.monotonic()
     if _reader is None:
@@ -101,11 +111,31 @@ def reader():
                                rec_intra_op_num_threads=OCR_THREADS)
         except Exception:
             _reader = RapidOCR()
-    return _reader
+    return _fixed
+
+
+def _fixed(img, **kw):
+    global _reader
+    try:
+        result, took = _reader(img, **kw)
+    except Exception as e:                  # 'bad allocation': PC out of memory for a moment
+        if 'alloc' not in str(e).lower():
+            raise
+        print('WARN ocr_out_of_memory shape=%s then=reload' % (getattr(img, 'shape', None),))
+        _reader = None
+        gc.collect()
+        reader()
+        try:
+            result, took = _reader(img, **kw)
+        except Exception:
+            return None, 0.0                # read as nothing rather than stop the macro
+    if result:
+        result = [[line[0], autocorrect.fix(line[1]), *line[2:]] for line in result]
+    return result, took
 
 
 def drop_reader(idle_s):
-    """Let the OCR models go (about 30 MB) once unused this long; the next read loads them again (0.3 s)."""
+    """Free the OCR models once unused for idle_s seconds."""
     global _reader
     if _reader is not None and time.monotonic() - _reader_used > idle_s:
         _reader = None
@@ -130,7 +160,7 @@ def identify_lines(lines, names):
 
 
 def read_slot(i, scale=2):
-    """Twice the size by default: OCR loses numerals far less often then."""
+    """Read at 2x by default: fewer lost numerals."""
     img = points.grab('merchantShopItem[%d]' % i)
     if img is None or img.size == 0:
         return []
@@ -169,6 +199,7 @@ def nap(seconds, halt):
 def shut_inventory():
     if not game.close_inventory() and not game.sees_windows():
         points.click('inventoryInvClose', 0.2)              # unrecognised size: click its X anyway
+        game.rest()
 
 
 def use_item(term, halt, say):
@@ -198,35 +229,86 @@ def teleport(halt, say):
     if not (use_item('merchant teleporter', halt, say) and nap(TELEPORT_S, halt)):
         return False
     points.click('inventoryInvClose', 0.3)
+    game.rest()
     return not halt()
 
 
+def shop_up():
+    """Purchase showing and no choices left (or an item reads): the shop is open."""
+    return lit('merchantShopPurchaseButton') and (
+        not points.dialogue_up() or any(slot_item(i, KNOWN_ITEMS) for i in (1, SLOTS)))
+
+
+def shop_spot(at):
+    """Where the choice saying Shop is, read off the choices row. `at` if nothing reads, None if no Shop."""
+    b = points.box('dialogueChoicesFrame')
+    img = None if b is None else game.grab(b)
+    if img is None or img.size == 0:
+        return at
+    result, _ = reader()(np.ascontiguousarray(img[..., ::-1]), use_cls=False)
+    for quad, text, _ in result or []:
+        if re.search(r'(?i)s[hn][o0a]p|open', text):
+            return int(b[0] + sum(p[0] for p in quad) / 4), int(b[1] + sum(p[1] for p in quad) / 4)
+    return None if result else at
+
+
+def press(at, slow):
+    """Hover, then a held click: a busy PC drops quick ones."""
+    if game.take_foreground() is None:
+        return False
+    game.glide(*at, settle=0.15 * slow)
+    if not game.button('left', True):
+        return False
+    time.sleep(0.05 * slow)
+    game.button('left', False)
+    return True
+
+
+def gone(seconds, halt):
+    """True once the choices leave (a taken click clears them at once; a busy PC draws it late)."""
+    end = time.perf_counter() + seconds * game.LIMIT
+    while points.dialogue_up():
+        if time.perf_counter() > end or not nap(0.1, halt):
+            return False
+    return True
+
+
 def open_shop(halt, say=print):
-    """Talk, skip the text, click the green Open Shop choice. Slow and steady, four tries."""
+    """Talk, skip the text, click the green Open Shop choice. Each try slower than the last, four tries."""
     lost = 0
     for go in range(1, 5):
         if halt():
             return False
+        if go > 1 and shop_up():                        # a late click opened it after all
+            return True
         if not points.dialogue_up():                    # green and red together: a glow fakes only one
             game.down('e')
             time.sleep(0.1)
             game.up('e')
-            if not nap(1.0, halt):
+            if not nap(1.0 * go, halt):
                 return False
         for _ in range(3):
             if points.dialogue_up():
                 break                                   # choices up: a click could pick one
             points.click('dialogueSkipDialogue', 0.3)
-        if not nap(0.8, halt):
+        if not nap(0.8 * go, halt):
             return False
         at = points.choice('green') if points.dialogue_up() else None
+        if at is not None and lost:                     # a lost click: was it really Shop?
+            at = shop_spot(at)
+            if at is None:
+                say('WARN open_shop_wrong_choice attempt=%d/4' % go)
+                points.leave_dialogue()
+                continue
         if at is None:
             say('WARN open_shop_choice_missing attempt=%d/4' % go)
             continue
-        game.click(*at, park=False)
-        if not nap(1.5, halt):
-            return False
-        if points.dialogue_up():                        # the click was lost
+        press(at, game.LIMIT * go)
+        if not gone(1.5 * go, halt):
+            if halt():
+                return False
+            if shop_up():
+                return True                             # opened under something that looks like choices
             lost += 1
             say('WARN open_shop_click_lost attempt=%d/4' % go)
             continue
@@ -280,6 +362,8 @@ def selected(names, scale=1):
         return None
     img = img[:max(1, img.shape[0] * 3 // 10)]
     lines = read_lines(cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC) if scale > 1 else img)
+    global panel_read
+    panel_read = ' / '.join(lines)
     return identify(title(lines), names) or identify_lines(lines, names)
 
 
@@ -290,7 +374,7 @@ def lit(name):
 
 
 def answer_band():
-    """The shop's answer line and its green and red text pixels. The newest line sits in the middle of MESSAGE."""
+    """The answer line's image and its green and red text pixels."""
     rgb = game.grab(game.client_box(MESSAGE))
     c = rgb.astype(int)
     r, g, b = c[..., 0], c[..., 1], c[..., 2]
@@ -380,7 +464,9 @@ def buy(slot, item, amount, names, halt, say=print):
             break
         points.click('merchantShopItem[%d]' % slot, 0.3)
     if shown != item:
-        say('WARN buy_skipped item="%s" slot=%d reason=wrong_pick shown="%s"' % (item, slot, shown or 'unreadable'))
+        game.screenshot('shop_pick.png')
+        say('WARN buy_skipped item="%s" slot=%d reason=wrong_pick shown="%s" read="%s" shot=shop_pick.png' % (
+            item, slot, shown or 'unreadable', panel_read.replace('"', "'")[:120]))
         return False
     n, left, retries, bought = amount, amount, 1, False     # left: to buy, None = all
     while not halt():
@@ -417,11 +503,15 @@ def collect(merchant, wanted, halt, say=print):
     if not open_shop(halt, say):
         say('WARN shop_open_failed merchant="%s"' % merchant)
         return None
-    wanted = {(identify(n, KNOWN_ITEMS) or n): a for n, a in wanted.items()}
+    wanted = {list_name(n): a for n, a in wanted.items()}
     names = KNOWN_ITEMS + [n for n in wanted if n not in KNOWN_ITEMS]
     found = read_shop(names, halt)
     say('shop_read merchant="%s" n=%d items=[%s]'
         % (merchant, len(found), ','.join('%d="%s"' % kv for kv in sorted(found.items()))))
+    for i in range(1, SLOTS + 1):
+        text = '' if i in found or halt() else ' '.join(read_slot(i))
+        if text:
+            say('WARN shop_unknown merchant="%s" slot=%d read="%s"' % (merchant, i, text.replace('"', "'")))
     if not any(item in wanted for item in found.values()):
         say('buy_list_absent wanted=[%s]' % ','.join(wanted))
     bought = []
@@ -435,6 +525,6 @@ def close_shop():
     for _ in range(3):                                      # a missed click on the X leaves the shop up
         points.click('merchantShopCloseButton', 0.2)
         time.sleep(0.6)
-        if not any(slot_item(i, KNOWN_ITEMS) for i in (1, SLOTS)):
+        if not lit('merchantShopPurchaseButton') and not any(slot_item(i, KNOWN_ITEMS) for i in (1, SLOTS)):
             break
     points.leave_dialogue(skip=True)                        # the dialogue can outlive the shop

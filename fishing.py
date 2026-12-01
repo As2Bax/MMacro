@@ -11,34 +11,34 @@ import memmatch
 import merchant
 import points
 
-# VIP: spawn -> Flarg, then shop -> fishing spot
+# VIP walk: to the shop, then to the fishing spot
 TO_SHOP = [(0.0, 'down', 'w'), (0.7, 'down', 'a'), (5.2, 'up', 'w'), (5.2, 'up', 'a'), (5.3, 'down', 'w'),
            (6.4, 'up', 'w'), (6.7, 'down', 's'), (6.9, 'up', 's'), (7.1, 'down', ' '), (7.125, 'down', 'w'),
            (8.325, 'up', ' '), (8.525, 'up', 'w'), (8.825, 'down', 'e'), (9.125, 'up', 'e')]
 TO_SPOT = [(0.0, 'down', 'a'), (3.0, 'up', 'a'), (3.0, 'down', 'w'), (5.3, 'up', 'w')]
-# same two walks without VIP
+# same walks without VIP
 TO_SHOP_FREE = [(0.0, 'down', 'w'), (0.875, 'down', 'a'), (6.725, 'up', 'w'), (6.725, 'up', 'a'), (6.825, 'down', 'w'),
                 (8.2, 'up', 'w'), (8.5, 'down', 's'), (8.75, 'up', 's'), (8.95, 'down', ' '), (8.975, 'down', 'w'),
                 (10.175, 'up', ' '), (10.725, 'up', 'w'), (11.025, 'down', 'e'), (11.325, 'up', 'e')]
 TO_SPOT_FREE = [(0.0, 'down', 'a'), (3.75, 'up', 'a'), (3.75, 'down', 'w'), (6.625, 'up', 'w')]
 ZOOM_OUT_S = 1.5         # zoomed in, the bobber is lost
 ZOOM_TOPUP_S = 0.3
-BITE_WHITE = 200         # lit ~245 (~230 over RDP), dark under 40
+BITE_WHITE = 200         # bright enough to count as lit
 BITE_CAP = 244           # so a tinted bite still counts
 BITE_POLL_S = 0.05       # stays lit all catch
 DRY_CASTS = 2            # casts doing nothing = full bag
 REEL_S = 9.0
-THIN = 20 / 405          # 20 px of a 405 px bar
-RUN_TOL = 20             # zone drifts ~15, fill is ~100 off
+THIN = 20 / 405          # thin band, as a share of the bar
+RUN_TOL = 20             # colour tolerance; the fill is far outside it
 LOST_S = 1.5             # bar colour gone: click slow
 NEXT_PX = 6
-FILL_MIN = 130           # fill >= ~166, empty bar = 40% of the world <= ~102; ponytail: a very bright world under HDR can pass it
+FILL_MIN = 130           # ponytail: a very bright screen (HDR) can pass it
 NO_BITE_S = 30.0
 REEL_MIN_S = 1.0
 BAR_SHOWS_S = 1.5
 GONE_LOOKS = 3          # misses in a row = reel over
 CLOSE_WAIT_S = 0.2
-X_SHOWS_S = 2.5          # X shows ~1.9 s after the reel
+X_SHOWS_S = 2.5          # the X shows a bit after the reel
 SEE_CAST_S = 2.0
 LOST_RUN = 5            # "got away" streak = catch window unseen
 SEE_CATCH_S = 5.0
@@ -49,10 +49,10 @@ SHOP_TRIPS = 3           # then fish without selling
 ALIGN_REJOIN = 3
 SELL_CLOSE_S = 1.0
 SELL_MAX = 100           # each Sell All clears one kind of fish
-SLOW_STEP = 0.15         # extra wait when Sell Alls get dropped
-SLOW_MAX = 0.6
-SALE_LOOKS = 15          # ~4 s for a sale to land
-# shop buttons and read areas (points.py boxes)
+SHOW_S = 1.5             # for the shop to show the picked fish
+CONFIRM_S = 3.0          # for Sell Confirm to show
+SELL_STALL_S = 120.0     # a sell step stuck this long: leave the shop, fish on
+# shop buttons and read areas
 BUY_TAB = 'fishingShopBuyTab'
 BUY_GRID = 'fishingShopBuyPageFrame'
 PRODUCT_NAME = 'fishingShopBuyProductName'      # the same spot on the Sell page
@@ -130,14 +130,14 @@ def bad_colour(c):
 
 
 def majority(mask):
-    """3x3 majority vote: the see-through bar gets speckled, straight edges survive."""
+    """3x3 majority vote to smooth out speckles."""
     h, w = mask.shape
     p = np.pad(mask, 1, mode='edge').astype(np.uint8)
     return sum(p[y:y + h, x:x + w] for y in range(3) for x in range(3)) >= 5
 
 
 def run_span(rgb, colour):
-    """(width, left x) of the longest run of the bar colour on any row, or None if it's not there."""
+    """(width, left x) of the longest run of the bar colour, or None."""
     diff = np.abs(rgb.astype(int) - np.array(colour))
     run = majority(np.all(diff <= RUN_TOL, axis=2))
     if run.sum() < 6:
@@ -167,7 +167,7 @@ def left_of(rgb, x):
 
 
 def bar_rows(bar):
-    """The bar between its two light outline lines, looked for a few px around the box; the box itself if unseen."""
+    """The bar between its two outline lines, or the box itself if not seen."""
     pad = max(4, (bar[3] - bar[1]) // 2)
     img = game.grab((bar[0], bar[1] - pad, bar[2], bar[3] + pad))
     if img is None or img.size == 0:
@@ -180,7 +180,7 @@ def bar_rows(bar):
 
 
 def sample(bar, halt):
-    """The zone colour: most common colour in a full-height block where the zone starts, once two looks agree."""
+    """The zone colour, once two looks agree."""
     w = bar[2] - bar[0]
     x0, x1 = bar[0] + w * 186 // 405, bar[0] + w * 206 // 405
     last = None
@@ -228,7 +228,7 @@ def cast(halt, zoom=ZOOM_OUT_S, full_check=True):
         if go == 1 and st == 'fish' and full_check and bag_full():
             return 'full'
         print('WARN cast_not_taken attempt=%d/%d' % (go, TRIES))
-        fclick('fishingMinigameResultCloseButton')  # a centred window can leave Fish dead unseen
+        fclick('fishingMinigameResultCloseButton')  # a centred window can hide Fish
     return not halt()
 
 
@@ -245,14 +245,13 @@ def bag_full():
         return False
     ys, xs = np.nonzero(red)
     crop = img[max(0, ys.min() - 10):ys.max() + 10, max(0, xs.min() - 10):xs.max() + 10]
-    seen = labels.cannot_fish(crop, cw, ch)             # look first, OCR if unsure
-    if seen is not None:
-        return seen
+    if labels.cannot_fish(crop, cw, ch) is False:       # cheap no; a yes is read, other red notes look alike
+        return False
     try:
-        text = ''.join(merchant.read_lines(crop)).lower().replace(' ', '')
+        text = ''.join(merchant.read_lines(crop))
     except Exception:
         return False
-    return 'inventory' in text or 'cannotfish' in text
+    return game.fuzzy_has(text, 'cannot fish') or game.fuzzy_has(text, 'inventory space')
 
 
 def icon_level():
@@ -363,7 +362,7 @@ def _button_state(on):
 
 
 def _centred_edge():
-    """The centred window has a white top edge over a dark body; a blue aura or sea has neither."""
+    """The centred window has a white top edge over a dark body; blue backdrops have neither."""
     root = fbox('fishingMinigamePromptWindowRoot', True)
     if root is None:
         return False
@@ -373,9 +372,8 @@ def _centred_edge():
     return len(light) == 12 and light[:7].max() >= 0.9 and light[7:].max() <= 0.3
 
 
-def window_state():
-    """'catch', 'failed', 'fish', 'line' or None if unsure; the button seen in the centred spot sets `bugged`."""
-    global bugged
+def result_state():
+    """'catch' or 'failed' while the catch window is up, else None."""
     head, x = points.box('fishingMinigameResultHeaderLabel'), points.box('fishingMinigameResultCloseIcon')
     shot = game.grab(x) if head and x else None             # X on the dark body,
     if shot is not None and _share(shot, 'white') >= 0.03 and _share(shot, 'dark') >= 0.5:   # not a white sky
@@ -384,7 +382,16 @@ def window_state():
             return 'failed'
         if _share(top, 'text') >= 0.03:         # title colour varies by fish
             return 'catch'
-    for on in (False, True):                      # normal spot first, odd reads don't stick
+    return None
+
+
+def window_state():
+    """'catch', 'failed', 'fish', 'line' or None if unsure; the button seen in the centred spot sets `bugged`."""
+    global bugged
+    st = result_state()
+    if st:
+        return st
+    for on in (False, True):                     # normal spot first, odd reads don't stick
         st = _button_state(on)
         if st is not None and (not on or _centred_edge()):
             if on != bugged:
@@ -412,7 +419,7 @@ def catch_bar_up(new=False):
     b = fbox('fishingMinigameCatchBarOuter')
     if b is None:
         return None
-    pad = max(3, b[3] - b[1])                                # windowed Roblox draws it a few px off
+    pad = max(3, b[3] - b[1])                                # windowed mode draws it off
     v = game.grab((b[0], b[1] - pad, b[2], b[3] + pad)).min(axis=2).astype(int)
     on = np.flatnonzero((v >= 120).mean(axis=1) >= 0.9)
     if not on.size:
@@ -463,7 +470,7 @@ def reel(halt):
             continue
         side = None if width is None or width < thin else left_of(img, span[1])     # a stray few px: clicked anyway
         if side == 'empty':
-            plain = True                         # a late look took the zone without the fill under it
+            plain = True                         # a late look took the plain zone
         elif side == 'fill' and plain:
             c = np.median(img[:, span[1] - NEXT_PX - 2:span[1] - 2].reshape(-1, 3), axis=0)
             if not bad_colour(c):
@@ -531,114 +538,202 @@ def talked(halt):
 
 
 def sells_for():
-    """N from "Sells for N" (0 with nothing picked), or None unread."""
-    t = _text(SELLS_FOR)
-    nums = re.findall(r'\d[\d,.]*', t)
-    return int(re.sub(r'\D', '', nums[-1])) if nums and game.fuzzy_has(t, 'sells for') else None
+    """N from "Sells for N" (0 if nothing picked), or None if unread."""
+    nums = re.findall(r'\d[\d,.]*', _text(SELLS_FOR))
+    return int(re.sub(r'\D', '', nums[-1])) if nums else None
 
 
-def to_sell(halt, sold=False):
-    """The first slot clicked: fish there if it sells for more than 0 (unread: if the panel names one). An empty
-    bag shows 0 every try, as a click right after a sale can be ignored (or lost). None on Stop or a failed click."""
-    for _ in range(SALE_LOOKS if sold else 0):              # the sold fish stays picked till the sale is done
-        if not sells_for():
-            break
-        if not nap(0.2 + slow, halt):
-            return None
-    for _ in range(TRIES):
-        if halt() or not points.click('fishingShopSellItem[1,1]', 0.3 + slow):
+def to_sell(halt):
+    """Click the first slot. True if it sells for more than 0. An empty slot is re-read twice more. None on Stop or a
+    failed click."""
+    for wait in (SHOW_S, 0.5, 0.5):
+        catch_shut()
+        if halt() or not points.click('fishingShopSellItem[1,1]', 0.1) or _until(lambda: False, wait, halt) is None:
             return None
         n = sells_for()
-        if n or (n is None and re.search('[a-z0-9]', _text(PRODUCT_NAME))):     # a name read as "00" still counts
+        if n or (n is None and not re.fullmatch(r'[.,]+', _text(PRODUCT_NAME))):   # a name in any language counts
             return True
     return False
 
 
-slow = 0.0
+def confirm_shown():
+    """Sell Confirm's green Sell button on screen: enough green, next to nothing else bright."""
+    img = points.grab(SELL_YES)
+    if img is None or not img.size:
+        return False
+    a = img.astype(int)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    green = (g >= 140) & (g > r + 50) & (g > b + 50)
+    if green.mean() < 0.02:
+        return False
+    other = ((a.max(-1) >= 140) & ~green).mean()
+    return other < 0.04 or (other < 0.25 and result_state() is not None)    # a catch window's frame over it
 
 
-def slower(say):
-    global slow
-    if slow < SLOW_MAX:
-        slow = round(min(SLOW_MAX, slow + SLOW_STEP), 2)
-        say('WARN sell_slowed extra_s=%.2f' % slow)
-
-
-def answer(halt, say):
-    """Press Sell again while the Sell Confirm window is still up. False only on Stop or a failed click."""
-    for _ in range(3):
-        if 'sell' not in _text(SELL_YES):
-            break
-        say('WARN sell_confirm_again')
-        slower(say)
-        if not points.click('fishingShopSellConfirmSellButton', 0.1 + slow) or not nap(SELL_CLOSE_S + slow, halt):
-            return False
+def catch_shut():
+    """A catch window left up sits over the shop and Sell Confirm, Sell included: shut it. True if one was up."""
+    if not result_state():
+        return False
+    print('WARN catch_window_over_shop then=close')
+    points.click('fishingMinigameResultCloseButton', 0.3)
     return True
 
 
-def confirm_up(halt):
-    """Sell Confirm's Sell button on screen, given a moment to draw."""
-    for _ in range(10):
-        if 'sell' in _text(SELL_YES):
+def shown():
+    catch_shut()
+    return confirm_shown()
+
+
+def confirm_spots():
+    """Sell Confirm's X and Cancel, placed from its Sell button."""
+    b = points.box(SELL_YES)
+    if b is None:
+        return []
+    bw = b[2] - b[0]
+    w = bw / 0.47 / 0.95
+    h = w / 2.423
+    top = b[1] - 0.7 * h
+    return [(round(b[0] + 0.895 * w + 0.075 * h), round(top + 0.075 * h)),
+            (round((b[0] + b[2]) / 2 + 0.53 / 0.47 * bw), round((b[1] + b[3]) / 2))]
+
+
+def confirm_off(halt):
+    """Shut Sell Confirm without selling: X, then Cancel. True once gone, None on Stop."""
+    for x, y in confirm_spots():
+        catch_shut()
+        if halt() or not game.click(x, y, park=False):
+            return None
+        game.paced(0.1)
+        gone = _until(lambda: not shown(), SELL_CLOSE_S, halt)
+        if gone is None:
+            return None
+        if gone:
             return True
-        if not nap(0.2 + slow, halt):
+    return not shown()
+
+
+def answer(halt, say):
+    """Press Sell till Sell Confirm shuts, 3 presses at most. True once shut, None if still up, False on Stop or a
+    failed click."""
+    for go in range(3):
+        if go:
+            say('WARN sell_confirm_again')
+        catch_shut()
+        if halt() or not points.click(SELL_YES, 0.1):
             return False
-    return False
+        shut = _until(lambda: not shown(), SELL_CLOSE_S, halt)
+        if shut is None:
+            return False
+        if shut:
+            return True
+    return None
 
 
 def sell_all(halt, say=print):
-    """True once sold, None when Sell Confirm never shows (stop selling), False on Stop or a failed click."""
-    for _ in range(2):                                      # no Sell Confirm: Sell All once more
-        for name, settle in (('fishingShopSellTab', 0.1), ('fishingShopSellItem[1,1]', 0.1),
-                             ('fishingShopSellAllButton', 0.3 + slow)):
-            if halt() or not points.click(name, settle):
+    """True once sold, None when it can't be (stop selling), False on Stop or a failed click."""
+    for go in range(2):                         # no Sell Confirm, or it won't take Sell: retry from the fish
+        for name in (['fishingShopSellItem[1,1]'] if go else []) + ['fishingShopSellAllButton']:
+            catch_shut()
+            if halt() or not points.click(name, 0.1):
                 return False
-        if confirm_up(halt):
-            break
-        if halt():
+        seen = _until(shown, CONFIRM_S, halt)
+        if seen is None:
             return False
-    else:
-        say('WARN sell_confirm_missing tries=2 next=stop_selling')
-        return None
-    if halt() or not points.click(SELL_YES, 0.1 + slow):
-        return False
-    return nap(SELL_CLOSE_S + slow, halt) and answer(halt, say)
+        if not seen:
+            continue
+        sold = answer(halt, say)
+        if sold is not None:
+            return sold
+        say('WARN sell_confirm_stuck presses=3 then=close next=%s' % ('stop_selling' if go else 'sell_again'))
+        if confirm_off(halt) is None:
+            return False
+        if go:
+            return None
+    say('WARN sell_confirm_missing tries=2 next=stop_selling')
+    return None
 
 
-def sell(halt, times=1, say=print, every=True):
-    """Sells the fish at Captain Flarg, a Sell All per kind till the bag is empty (Sell all off: `times` at most).
-    Returns the Sell Alls done, or False."""
-    if not points.click('dialogueChoice[1 of 1]', 0.4):      # middle choice is Sell Fish
-        return False
-    if points.leave_dialogue() and not nap(0.3, halt):     # dialogue covers the shop until Leave
-        return False
-    if _until(lambda: _points() is not None, 3.0, halt) is None:     # still drawing: an empty-looking bag
-        return False
-    if halt() or not points.click('fishingShopSellTab', 0.1):
-        return False
-    done = 0
-    while done < (SELL_MAX if every else max(1, times)):
-        left = to_sell(halt, done > 0)
-        if left is None:
+def leave_shop(halt, say):
+    """Sell Confirm off, Close till the shop is gone, then Flarg's dialogue. False if the shop stays up."""
+    gone = False
+    for go in range(3):                                     # a lost Close leaves the shop up
+        if go == 1 or shown():                              # Sell Confirm blocks Close too
+            if confirm_off(halt) is None:
+                return False
+        if halt() or not points.click('fishingShopCloseButton', 0.2) or not nap(0.4, halt):
             return False
-        if not left:
-            break
-        sold = sell_all(halt, say)
-        if sold is None:
-            break
-        if not sold:
-            return False
-        done += 1
-    answer(halt, say)
-    for _ in range(3):                                      # a lost Close leaves the shop over Fish
-        closed = points.click('fishingShopCloseButton', 0.2)
-        if not closed or not nap(0.4, halt):
-            return done if closed else False
-        if _points() is None:
+        gone = _points() is None
+        if gone:
             break
         say('WARN shop_close_again')
     points.leave_dialogue(skip=True)                         # dialogue outlives the shop
-    return done
+    return gone
+
+
+def sell(halt, times=1, say=print, every=True, alive=lambda: None):
+    """Sells the fish at Captain Flarg, a Sell All per kind till the bag is empty (Sell all off: `times` at most).
+    Returns the Sell Alls done, or False. A step stuck for SELL_STALL_S leaves the shop; fishing goes on."""
+    end = [0.0]
+    fresh = lambda: end.__setitem__(0, time.perf_counter() + SELL_STALL_S * game.LIMIT)
+    stop = lambda: halt() or time.perf_counter() > end[0]
+    step, done, seen = 'sell_choice', 0, []
+    fresh()
+
+    def shop_up():
+        seen.append(_points())
+        return seen[-1] is not None
+
+    def visit():
+        nonlocal step, done
+        if not points.click('dialogueChoice[1 of 1]', 0.4):      # middle choice is Sell Fish
+            return False
+        if points.leave_dialogue() and not nap(0.3, stop):     # dialogue covers the shop until Leave
+            return False
+        step = 'shop_open'
+        if _until(shop_up, 3.0, stop) is None:                 # still drawing: an empty-looking bag
+            return False
+        before = seen[-1] if seen else None
+        step = 'sell_tab'
+        if stop() or not points.click('fishingShopSellTab', 0.1):
+            return False
+        for go in range(2):                                     # Sell Alls but no points: once more
+            n = 0
+            while n < (SELL_MAX if every else max(1, times)):
+                step = 'pick_fish'
+                left = to_sell(stop)
+                if left is None:
+                    return False
+                if not left:
+                    break
+                fresh()
+                step = 'sell_all'
+                sold = sell_all(stop, say)
+                if sold is None:
+                    break
+                if not sold:
+                    return False
+                n += 1
+                done += 1
+                fresh()
+                alive()
+            if not n:
+                break
+            after = _points()
+            say('sell_points before=%s after=%s sell_alls=%d' % (before, after, n))
+            # ponytail: a big total shows rounded (12.3k), so a small sale can read +0; costs one empty look
+            if before is None or after is None or after > before:
+                break
+            say('WARN sell_no_points sell_alls=%d next=%s' % (n, 'carry_on' if go else 'sell_again'))
+        return True
+
+    ok = visit()
+    if halt():
+        return False
+    if not ok:
+        say('WARN sell_step_failed step=%s why=%s then=leave_shop' % (step, 'timeout' if stop() else 'no_click'))
+    if not leave_shop(halt, say) and halt():
+        return False
+    return done if ok or done else False
 
 
 def _tap(name, settle=0.3):
@@ -653,7 +748,7 @@ def _box(area):
 
 
 def _lines(area):
-    """OCR of part of the shop as (squashed text, x, y) on screen."""
+    """Text of part of the shop as (text, x, y)."""
     box = _box(area)
     if box is None:
         return []
@@ -708,7 +803,7 @@ def _until(seen, seconds, halt):
 
 
 def _popup():
-    """Is the Confirm Purchase window up? The screen reader often reads its title as "Confirm Purchose"."""
+    """Is the Confirm Purchase window up?"""
     return 'confirm' in _text(HEADER)
 
 
@@ -723,8 +818,8 @@ def _shut(halt, popup=False):
 
 
 def buy(halt, item='Lucky Potion', amount=250, say=print):
-    """Buy `amount` of `item` at Flarg, his choices showing: how many, 0 if sold out or unaffordable, None if
-    pressed but the fish points didn't go down, or False."""
+    """Buy `amount` of `item` at Flarg. Returns how many (0 if sold out or unaffordable), None if the points
+    didn't go down, or False."""
     want = re.sub(r'[^a-z0-9]', '', item.lower())
     if not points.click('dialogueChoice[1 of 1]', 0.4):
         return False
@@ -778,7 +873,7 @@ def buy(halt, item='Lucky Potion', amount=250, say=print):
         if halt() or not _tap(AMOUNT_BOX, 0.2):
             return False
         game.type_term(str(int(amount)))
-        _tap(HEADER, 0.3)                                   # click off the box so it takes the amount
+        _tap(HEADER, 0.3)                                   # click off the box to commit the amount
         m = re.match(r'(\d[\d,]*)/(\d[\d,]*)?', _text(AMOUNT_TEXT))       # "250 / 1,000": typed / most
         n, most = [int(g.replace(',', '')) if g else None for g in m.groups()] if m else (0, None)
         if most is not None and n > most:                   # "2501/1,000": the last digit
@@ -798,18 +893,18 @@ def buy(halt, item='Lucky Potion', amount=250, say=print):
     before, cost = _steady_points(halt), _points(PRICE)
     if cost is None or cost % n:
         cost = None
-    need = cost or n                                        # every item costs 1+ points each
+    need = cost or n                                        # each item costs at least 1 point
     if before is not None and need > before:
         say('WARN buy_no_points n=%d item="%s" cost=%d points=%d' % (n, item, need, before))
-        return 0 if _shut(halt, True) else False            # pressing it now leaves the button dead
+        return 0 if _shut(halt, True) else False            # pressing now leaves the button dead
     if halt() or not _tap(CONFIRM, 0.3):
         return False
-    stop = lambda: game.ABORT                               # pressed: wait for the answer, or the buy repeats
+    stop = lambda: game.ABORT                               # after pressing, wait for the answer or the buy repeats
     # ponytail: half the price, the points bar rounds big numbers (12.3k)
     paid = lambda: before is not None and before - (_points() or before) >= need / 2
     if _until(lambda: paid() or not _popup(), BUY_WAIT_S, stop) is None:
         return False
-    done = _until(paid, 1.5, stop) if before is not None else not _popup()     # points redraw a bit after
+    done = _until(paid, 1.5, stop) if before is not None else not _popup()     # points redraw a moment later
     if done is None or stop():
         return False
     after = _steady_points(stop) if not done else _points()
@@ -817,7 +912,7 @@ def buy(halt, item='Lucky Potion', amount=250, say=print):
         say('WARN buy_points_unsure item="%s" points_before=%d points_after=%s' % (
             item, before, '?' if after is None else '%d' % after))
         done = True
-    if not done:                                            # None: the points didn't go down, not bought
+    if not done:                                            # None: points did not drop, so not bought
         say('WARN buy_unconfirmed item="%s" points_before=%s points_after=%s' % (
             item, '?' if before is None else '%d' % before, '?' if after is None else '%d' % after))
         _shut(halt)
@@ -829,7 +924,7 @@ def buy(halt, item='Lucky Potion', amount=250, say=print):
 
 
 class Fisher:
-    """One fishing session: get to the spot, catch, and step through a failsafe when nothing bites."""
+    """One fishing session: reach the spot, catch fish, run the failsafe when nothing bites."""
 
     def __init__(self, vip=True, sell_every=0, sell_amount=10, sell_all=True, full_check=True, say=print, report=None):
         self.shop_route, self.spot_route = (TO_SHOP, TO_SPOT) if vip else (TO_SHOP_FREE, TO_SPOT_FREE)
@@ -837,10 +932,10 @@ class Fisher:
         self.sell_amount = max(1, int(sell_amount or 1))
         self.sell_all = sell_all
         self.full_check = full_check
-        global slow, bugged
-        slow, bugged = 0.0, False
+        global bugged
+        bugged = False
         self.say = say
-        self.report = report        # failsafe steps go to the webhook
+        self.report = report        # failsafe steps are reported
         self.at_spot = False
         self.cast_at = None
         self.idle = 0
@@ -858,6 +953,7 @@ class Fisher:
         self.to_buy = None          # (item, amount)
         self.bought = None
         self.cut = lambda: ''       # why to stop the walk ('' = keep walking)
+        self.alive = lambda: None   # a long sell trip is not a stall
         self.unbarred = None        # cast already logged as lit with no bar
 
     def cast(self, halt, zoom=None):
@@ -875,14 +971,14 @@ class Fisher:
         self.cast_at, self.idle, peak, dipped = time.monotonic(), icon_level(), 0, False
         return ok
 
-    def full_bag(self):
-        """Sell, or rejoin if it's still full on the first cast after selling."""
+    def full_bag(self, why=None):
+        """Sell, or rejoin if still full on the first cast after selling. why: not seen full, just stuck."""
         self.line_out = self.at_spot = False
         if self.after_sell:
-            self.rejoin = 'inventory still full right after selling'
+            self.rejoin = '%s right after selling' % (why or 'inventory still full')
             self.failsafe('%s: rejoining' % self.rejoin)
         else:
-            self.failsafe('inventory full: selling')
+            self.failsafe('%s: selling' % (why or 'inventory full'))
         self.since_sell = 0
         return True
 
@@ -891,7 +987,8 @@ class Fisher:
         if self.report:
             self.report(what[:1].upper() + what[1:])
         points.click('fishingShopCloseButton', 0.2)          # a leftover shop covers all
-        for name, shut in (('Memory Match', memmatch.shut_board), ('Daily Rewards', game.shut_daily)):
+        for name, shut in (('Memory Match', memmatch.shut_board), ('Daily Rewards', game.shut_daily),
+                           ('NPC dialogue', lambda: points.leave_dialogue(skip=True))):
             try:                                            # so do these, left up
                 if shut():
                     self.say('WARN left_open_closed what="%s"' % name)
@@ -904,14 +1001,14 @@ class Fisher:
         self.hold = False
 
     def reel_in(self, halt):
-        """Press Exit, only if it's showing (the same spot is Fish otherwise)."""
+        """Press Exit only if it's showing (otherwise that spot is Fish)."""
         if window_state() == 'line':
             fclick('fishingMinigameFishButton', 0.2)
         self.line_out = False
         return not halt()
 
     def to_spot(self, halt, selling=True):
-        """Spawn -> Flarg (buy what's asked for, then sell unless `selling` is False) -> fishing spot, then cast."""
+        """Walk to Flarg (buy, then sell unless `selling` is False), then to the spot and cast."""
         self.say('walk_to_spot flarg=%s' % ('sell' if selling else 'buy'))
         self.zoomed = False                     # respawn resets the camera
         for trip in range(1, SHOP_TRIPS + 1):
@@ -936,7 +1033,7 @@ class Fisher:
                             self.say('WARN flarg_no_choices for=sell retry=next_trip')
                             selling = False
                 if selling:
-                    sold = sell(halt, self.sell_amount, self.say, self.sell_all)
+                    sold = sell(halt, self.sell_amount, self.say, self.sell_all, self.alive)
                     if sold is not False:          # 0 = bag was already empty
                         self.say('sell_done sell_alls=%d caught_since=%d' % (sold, self.since_sell))
                         self.since_sell = 0
@@ -989,7 +1086,7 @@ class Fisher:
         return not self.rejoin
 
     def buy_trip(self, halt, item='Lucky Potion', amount=250):
-        """Reset, walk to Flarg, buy (no selling, the fish count carries on), back to the spot and cast."""
+        """Reset, walk to Flarg, buy (no selling), back to the spot and cast."""
         self.to_buy = (item, amount)
         self.at_spot = self.line_out = False
         try:
@@ -1068,6 +1165,10 @@ class Fisher:
             self.say('catch n=%d late=true' % self.caught)
             self.line_out = False
             return True if self.pause or self.hold else self.cast(halt)
+        if points.dialogue_up():                # Mari, Jake... talked over the Fishing window
+            self.say('WARN dialogue_over_fishing then=leave')
+            points.leave_dialogue(skip=True)
+            return not halt() if self.line_out or self.pause or self.hold else self.cast(halt)
         if st == 'fish' and nap(0.3, halt) and window_state() == 'fish':
             if self.pause or self.hold:
                 self.line_out = False
@@ -1075,11 +1176,11 @@ class Fisher:
             self.dry += 1
             if self.dry > DRY_CASTS:
                 self.dry = 0
-                return self.full_bag()
+                return self.full_bag(None if bag_full() else 'the line would not go out %d times' % (DRY_CASTS + 1))
             self.say('WARN line_not_out dry=%d/%d' % (self.dry, DRY_CASTS))
             return self.cast(halt)
         if st is None and not self.line_out and self.no_menu(halt):     # line out: wait for the fish, no step or reset
-            if getattr(self, 'nudged', False):          # once per walk: the second time, walk again
+            if getattr(self, 'nudged', False):          # second time in one walk: walk again
                 self.say('WARN fish_menu_missing then=walk_to_spot')
                 self.at_spot = self.line_out = False
                 return not halt()

@@ -1,4 +1,4 @@
-"""Merchant detection: watch rbx-storage.db for a merchant's animation being used."""
+"""Merchant detection: watch the Roblox cache for a merchant's animation being used."""
 import glob
 import os
 import re
@@ -10,7 +10,7 @@ from urllib.request import pathname2url
 
 NAMES = ('Mari', 'Jester', 'Rin', 'Boss', 'Sinister P.')
 _ADDRESS = re.compile(rb'/(?:v\d+/)?sc\d+/([0-9a-f]{32})')
-# learned addresses and cache keys per merchant
+# known cache keys per merchant
 ADDRESSES = {'Mari': {'e19e08c3454fe2d8fac8d447434a7c16'},
              'Jester': {'7a41a0002e8294562cd0ac3048386152'},
              'Rin': {'6a3e15a8e4d909486bc445bdb8fe4996'},
@@ -23,7 +23,7 @@ FILES = {'Mari': {'3322c570efc137a477a1e2f04bb39fe7'},
          'Rin': {'25f70ebc3654f26af69047a7d941c859'},
          'Boss': {'741269bab3f96bb43876567e4cd50ac1', 'a8e0b2c3883e429349fa4130714abf8c'},
          'Sinister P.': set()}
-# read again by Roblox on every visit by themselves: watched, never blocked
+# re-read each visit; watched, never blocked
 SEEN = {'Sinister P.': {'003e72810a4a336b7774ab0c84a5bc9c', '0e7807b206f9174cbf4bc70083a7e0e8',
                         '1c3c3bf6081122c1971f45b2a73aa94e', '2e3b9f0eff43e0203d951dd5eab74961',
                         '346a563ea663e021e1c1c0617bb5f561', '374edb9a6a6fee6a8e7435d19dea1551',
@@ -49,7 +49,7 @@ def _changed(path):
 
 
 def db_path():
-    """This account's rbx-storage.db (normal or Store Roblox), the newest if there are several."""
+    """This account's Roblox cache file (normal or Store), the newest if several."""
     found = [os.path.join(LOCAL, 'Roblox', 'rbx-storage.db')]
     store = os.path.join(glob.escape(os.path.join(LOCAL, 'Packages')), 'ROBLOXCORPORATION.ROBLOX*')
     for sub in (('LocalCache', 'Local', 'Roblox'), ('LocalState',)):
@@ -81,13 +81,13 @@ def _open(path):
 
 
 def touched(since_ms, path=None):
-    """[(address, atime ms)] of asset rows used after since_ms."""
+    """[(address, atime ms)] of assets used after since_ms."""
     path = path or db_path()
     if not path or not os.path.exists(path):
         return []
     con = _open(path)
     try:
-        # +category makes sqlite use the atime index
+        # uses the atime index
         rows = con.execute('SELECT content, atime FROM files WHERE +category = 11 AND atime > ?', (int(since_ms),))
         out = []
         for content, atime in rows:
@@ -135,7 +135,7 @@ def xxh32(data, seed=0x00C4E564):
 
 
 def record(body):
-    """A cache record the way Roblox writes a download."""
+    """A cache record as Roblox writes it."""
     return (b'RBXH' + struct.pack('<II', 2, 0) + b'\x00'
             + struct.pack('<6I', 200, 0, 0, len(body), xxh32(body) if body else 0, 0) + body)
 
@@ -163,7 +163,7 @@ def reads(keys, path):
 
 
 def block(keys, path):
-    """Swap these files for the block record. Returns {key: last real read in ms, or None if it wasn't cached}."""
+    """Swap these files for the block record. Returns {key: last read ms, or None}."""
     if not keys or not path or not os.path.exists(path):
         return {}
     now_read = reads(keys, path)
@@ -175,7 +175,7 @@ def block(keys, path):
     try:
         for key in todo:
             k = bytes.fromhex(key)
-            # keep its atime: a later stamp means Roblox read it
+            # keep atime: a later stamp means a real read
             if con.execute('UPDATE files SET content = ?, size = ? WHERE id = ? AND category = 10',
                            (BLOCKED, len(BLOCKED), k)).rowcount:
                 wrote[key] = now_read[key][0] if key in now_read else None
@@ -218,7 +218,7 @@ class Tracker:
         self.path = path
         self.found, self.found_at = None, 0.0
         self.since = int(time.time() * 1000) if now_ms is None else now_ms
-        self.file_read = {}                 # blocked key -> when Roblox last read it
+        self.file_read = {}                 # blocked key -> last read time
         self.ours = set()
         self.lock = threading.Lock()
 
@@ -236,7 +236,7 @@ class Tracker:
                 self.file_read.pop(k, None)
 
     def poll(self, known=None, files=None):
-        """Merchants seen since the last look, by learned address or by a blocked file read again."""
+        """Merchants seen since the last look: a known address, or a blocked file read again."""
         path = self.cache()
         rows = touched(self.since, path) if path else []
         known = ADDRESSES if known is None else known
@@ -282,7 +282,7 @@ if __name__ == '__main__':
     assert Tracker(db, now_ms=500).poll({'P': {image}}, {}) == ['P']     # any kind of asset counts
     con.close()
 
-    # block: replace existing, add missing, see every visit
+    # block: replace and add
     con = sqlite3.connect(db)
     k1, k2 = '3322c570efc137a477a1e2f04bb39fe7', '25f70ebc3654f26af69047a7d941c859'
     con.execute('INSERT INTO files (id, content, size, atime, category) VALUES (?, NULL, 35829, 1000, 10)',
@@ -299,7 +299,7 @@ if __name__ == '__main__':
     assert con.execute('SELECT atime, size FROM files WHERE id = ?', (bytes.fromhex(k1),)).fetchone() == (1000, len(BLOCKED))
     t.forget([k1, k2])
     assert t.poll({}, files) == []                                  # blocking isn't a visit
-    for visit in range(3):                                          # every visit, not only the first
+    for visit in range(3):                                          # every visit
         con.execute('UPDATE files SET atime = atime + 5000 WHERE id = ?', (bytes.fromhex(k1),))
         con.commit()
         assert t.poll({}, files) == ['Mari'], visit

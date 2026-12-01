@@ -38,7 +38,7 @@ def resolve(text):
 
 
 def search_terms(name):
-    """Exact search (symbols the labels don't show left out), then the loose one for labels with extra letters."""
+    """Exact search with symbols dropped, then the loose one."""
     name = name.replace('_', ' : ')
     plain = re.sub(r'\s+', ' ', re.sub(r'[^\x20-\x7e]+', ' ', name)).strip() or name
     return game.exact(plain), loose_term(name)
@@ -193,6 +193,7 @@ def shut():
     """Close Aura Storage, or click its X anyway."""
     if not game.close_inventory():
         points.click('auraStorageAuraCloseButton', 0.2)
+        game.rest()
 
 
 def equip(aura, halt, say=print, logged=lambda since: False, other=lambda since: None):

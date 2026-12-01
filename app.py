@@ -18,6 +18,7 @@ import threading
 import time
 import traceback
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import messagebox, simpledialog
 import urllib.error
 import urllib.request
@@ -73,8 +74,14 @@ try:
     import crafter  # noqa: E402
     import craftpath  # noqa: E402
     import memmatch  # noqa: E402
+    import questboard  # noqa: E402
+    import grail  # noqa: E402
+    import chalice  # noqa: E402
     import merchant_cache  # noqa: E402
     import stats  # noqa: E402
+    import multi_accounts  # noqa: E402
+    import multi_scope  # noqa: E402
+    import multi_tools  # noqa: E402
 except Exception as e:          # numpy's DLLs raise OSError, not ImportError
     why = str(e).strip().splitlines()[-1] if str(e).strip() else type(e).__name__
     try:
@@ -94,24 +101,49 @@ except Exception as e:          # numpy's DLLs raise OSError, not ImportError
                                      'MMacro', 0x10)
     sys.exit(1)
 
-BG, PANEL, SUNK, EDGE = '#101116', '#16181f', '#0c0d11', '#272b36'
-TEXT, DIM, ACCENT, GOOD, BAD = '#e6e8f0', '#767d92', '#aaaaff', '#7ee08a', '#ef6b6b'
-UI, UIB = 'Segoe UI', 'Segoe UI Semibold'
-SMALL_BUTTON = dict(bg=SUNK, fg=TEXT, activebackground=SUNK, activeforeground=ACCENT, relief='flat',
+BG, PANEL, SUNK, EDGE = '#141415', '#19191b', '#141415', '#2b2b2e'     # graphite: page, card, input, hairline
+SIDE, RAISED, MUTED, PINK = '#0f0f10', '#232325', '#85858b', '#f08fae'
+TEXT, DIM, ACCENT, GOOD, BAD = '#ededed', '#a1a1a6', '#ededed', '#4cc38a', '#e5484d'
+UI, UIB, UID, MONO = 'Segoe UI', 'Segoe UI Semibold', 'Segoe UI', 'Consolas'   # Windows 11 faces when installed
+SMALL_BUTTON = dict(bg=RAISED, fg=TEXT, activebackground='#2a2a2d', activeforeground=TEXT, relief='flat',
                     font=(UIB, 9), pady=4, cursor='hand2', borderwidth=0,
                     highlightthickness=1, highlightbackground=EDGE)
+PAGES = (('dashboard', 'Dashboard', 'What it is doing now'),
+         ('macro', 'Macro and core', 'What keeps a run going overnight'),
+         ('accounts', 'Accounts', 'Alts that run next to your main account'),
+         ('fishing', 'Auto fishing', "Walks to the ocean, fishes and sells at Flarg's shop"),
+         ('items', 'Items and potions', 'Used from your inventory while the run goes on'),
+         ('merchant', 'Merchants and Eden', "Fishing and the Eden detector can't run at the same time"),
+         ('biomes', 'Stats', 'Your runs, and every biome seen while MMacro ran'),
+         ('credits', 'Activity and credits', 'Who made MMacro'),
+         ('discord', 'Discord and server', 'Saved as you type'))
+
+
+def pick_fonts(root):
+    """Use Windows 11 fonts when installed, else Segoe UI and Consolas."""
+    global UI, UIB, UID, MONO
+    have = set(tkfont.families(root))
+    if 'Segoe UI Variable Text' in have:
+        UI = 'Segoe UI Variable Text'
+        UIB = 'Segoe UI Variable Text Semibold' if 'Segoe UI Variable Text Semibold' in have else UIB
+        UID = 'Segoe UI Variable Display' if 'Segoe UI Variable Display' in have else UI
+    if 'Cascadia Mono' in have:
+        MONO = 'Cascadia Mono'
+    SMALL_BUTTON['font'] = (UIB, 9)
+
+
+def hexcolour(n):
+    return '#%06x' % n
 
 TITLE = 'MMacro'
-VERSION = '1.2.4'
+MAIN_NAME = 'Main account'              # the main account's log
+VERSION = '1.3.0'
 RELEASE_PAGE = 'https://github.com/ManasAarohi1/MMacro/releases/latest'
 RELEASES = os.environ.get('MMACRO_UPDATE_URL') or 'https://api.github.com/repos/ManasAarohi1/MMacro/releases/latest'
 INVITE = 'https://discord.gg/oppression'
 ITEM_EVERY_S = {game.SC: 20 * 60, game.BR: 35 * 60}
 ITEM_RETRY_S = 5 * 60
 ITEM_SPARE_S = 15                       # lands just after the cooldown
-RUNE = 'cursed rune fragment'
-RUNE_BIOMES = ('PUMPKIN MOON', 'GRAVEYARD')
-RUNE_TRIES, RUNE_RETRY_S = 2, 60        # one retry a minute later
 SELECTOR_RETRY_S = 5 * 60               # after an unstable biome
 POP_BIOMES = ('GLITCHED', 'DREAMSPACE', 'CYBERSPACE')
 CRAFT_LUCKIES = 250                     # Lucky Potions per Heavenly Potion
@@ -119,6 +151,17 @@ CRAFT_RETRY_S = 10 * 60                 # after a failed buy or cauldron trip
 CRAFT_SELL_SOON_S = 3 * 60              # a sell trip this soon buys the Luckies
 MEMORY_EVERY_S = 12 * 60 * 60 + 60      # 12 h after a game
 MEMORY_RETRY_S = 15 * 60                # doubles up to 2 h
+QUEST_EVERY_S = 60 * 60                 # a new paper an hour, while a slot is free
+QUEST_RETRY_S = 15 * 60
+QUEST_LOOK_S = 30                       # how often the Quests dot is looked for
+QUEST_SOON_S = 120                      # back to the board after a delivery or a hunt
+HUNT_REST_S = 3600                      # wait after a Player Hunt gives up
+CHALICE_TRIPS = 2                       # Grail trips per biome with no offer, then stop
+CHALICE_RETRY_S = 60
+QUEST_HINTS = {'fishing': 'Only finish with Auto Fish on',
+               'delivery': 'Walks over and hands the item in; dismissed if you don\'t have it',
+               'resonance': 'Walks to the Grail and offers the item once its biome comes',
+               'player': 'Joins a public server and spams the aura below until it\'s done (30 min max)'}
 SPEED_NORMAL = 1.2                      # slider 1.0x = old 1.2x
 PACES = {'normal': round(1 / SPEED_NORMAL, 3), 'potato': 2.0, 'fast': 0.6}      # old PC speed buttons
 
@@ -129,8 +172,7 @@ def tallest(win):
 
 
 def speed_of(v):
-    """How much longer things take than the old 1.0x: 2.0 (Potato) to 0.2 (mouse at full speed); old button names
-    still read. Waits never go under game.WAIT_FLOOR; past it only the mouse gets quicker."""
+    """Wait multiplier: 2.0 (Potato) down to 0.2 (fastest). Old button names still read."""
     try:
         return round(min(2.0, max(0.2, float(PACES.get(v, v)))), 3)
     except (TypeError, ValueError):
@@ -140,9 +182,10 @@ def speed_of(v):
 def shown_speed(pace):
     """The slider's number for a pace: right = faster, Normal 1.0x."""
     return round(1 / (speed_of(pace) * SPEED_NORMAL), 1)
-HOLD_BIOMES = ('GLITCHED', 'DREAMSPACE', 'CYBERSPACE', 'THE RADIANT FOREST', 'SINGULARITY', 'BLOOD RAIN',
-               'GRAVEYARD', 'PUMPKIN MOON')                # no SC, BR or Biome Selector until these end
-SELECTOR_REFUSED_S = 11 * 60            # 3 refusals outlast the 20 min cooldown
+HALLOWEEN = ('GRAVEYARD', 'PUMPKIN MOON', 'BLOOD RAIN')     # event over: not offered in biome pickers
+CONCERTS = {'うっせぇわ': 191, '唱': 189, '踊': 208, 'ビバリウム': 271, 'モンストロ': 193}   # Ado's Concert songs: seconds
+HOLD_BIOMES = ('GLITCHED', 'DREAMSPACE', 'CYBERSPACE', 'THE RADIANT FOREST', 'SINGULARITY') + tuple(CONCERTS)
+SELECTOR_REFUSED_S = 11 * 60            # long enough to outlast the cooldown
 SELECTOR_REFUSALS = 3                   # likely out of that Drive
 SELECTOR_MISSES = 3
 REJOIN_WAITS = (15, 30, 60)             # last one repeats
@@ -155,12 +198,17 @@ WATCH_EVERY = 0.5
 CRASH_WAITS = (30, 60, 120, 300)        # last one repeats
 LOOK_EVERY_S = 1.5                      # also how often Eden is looked for
 AFK_EVERY_S = 300                       # Roblox kicks after 20 idle min
+AFK_QUIET_S = 1.5                       # jump in a pause this long in your typing,
+AFK_WAIT_S = 120                        # or after this long anyway
 EDEN_RETRY_S = 60
 EDEN_GIVE_UP_S = 30 * 60                # path on
 EDEN_AFK_REST_S = 900                   # no jumps while the contract is up
 CRACK = 'portable crack'                # goes to Eden's spawn
 CRACK_S = 3.0
 EQUIP_RETRY_S = 5 * 60
+EQUIP_TELL_AT = 3       # failed tries in a row before the kept aura posts
+ALT_BURST_S = 60        # alt account news within this goes out as one post
+ALT_REPEAT_S = 15 * 60  # the same alt line is posted at most this often
 JOIN_NONE_S = 300                       # 'nothing equipped' right after a join = title screen
 EQUIP_GAP_S = 90                        # auto roll swaps fast
 MERCHANT_STALE_S = 150                  # merchants stay ~3 min
@@ -216,8 +264,10 @@ def log_line(tag, msg, now=None):
 
 def _note(tag, msg):
     try:
-        os.makedirs(game.APP_DIR, exist_ok=True)
-        path = os.path.join(game.APP_DIR, 'logs.txt')
+        lab = os.path.normcase(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lab', ''))
+        folder = tempfile.gettempdir() if os.path.normcase(os.path.abspath(sys.argv[0])).startswith(lab) else game.APP_DIR
+        os.makedirs(folder, exist_ok=True)              # lab tests: never the real logs.txt
+        path = os.path.join(folder, 'logs.txt')
         if os.path.exists(path) and os.path.getsize(path) > LOG_MAX:
             with open(path, 'rb') as f:
                 f.seek(-LOG_MAX // 2, os.SEEK_END)
@@ -236,6 +286,9 @@ CACHE_UNREADABLE = ('Roblox\'s cache (rbx-storage.db) could not be read, so merc
 STORE_ROBLOX = ('Merchant detection reads Roblox\'s cache (rbx-storage.db), which was not found on this PC. It works '
                 'with Roblox from roblox.com, Bloxstrap or Fishstrap.\n\nOpen Roblox once, or leave Merchant detection '
                 'off.')
+MERCHANTS_HINT = 'Posts a merchant an alt sees in another server, once per server. Needs Merchant detection on'
+FIX_HINT = ('Roblox on this PC stops downloading game files, so every merchant visit shows in every account. '
+            'Windows asks for admin. Some looks and effects may be missing. For Roblox opened after this')
 
 
 F2_GRACE_S = 0.5                # F2 this soon after Start is the same key press, not a stop
@@ -261,7 +314,7 @@ class _ToLog:
         pass
 
 
-if sys.stdout is None or type(sys.stdout).__name__ == 'NullWriter':     # PyInstaller's no-console stub
+if sys.stdout is None or type(sys.stdout).__name__ == 'NullWriter':     # stub used when there is no console
     sys.stdout = sys.stderr = _ToLog()
 
 
@@ -325,8 +378,9 @@ BIOME_COLOURS = {'NORMAL': 0xB5BAC1, 'WINDY': 0x9ED9FF, 'RAINY': 0x4A7BD0, 'SNOW
                  'HELL': 0xC0392B, 'STARFALL': 0x6C7BFF, 'CORRUPTION': 0x8E44AD, 'NULL': 0x6B6B6B, 'HEAVEN': 0xFFE89A,
                  'LOST FOREST': 0x2E8B57, 'GLITCHED': 0x3BE37A, 'DREAMSPACE': 0xE86AF0, 'CYBERSPACE': 0x2FD3FF,
                  'SINGULARITY': 0x4B1E8C, 'THE RADIANT FOREST': 0xFFF1A8,
-                 'GRAVEYARD': 0x5E6B5A, 'PUMPKIN MOON': 0xFF7A1A, 'BLOOD RAIN': 0x8B0A1A}
-PING = {'GLITCHED', 'DREAMSPACE', 'CYBERSPACE'}
+                 'GRAVEYARD': 0x5E6B5A, 'PUMPKIN MOON': 0xFF7A1A, 'BLOOD RAIN': 0x8B0A1A,
+                 'うっせぇわ': 0xFF2336, '唱': 0xFFB226, '踊': 0x2DD5FF, 'ビバリウム': 0x99D2EB, 'モンストロ': 0xD742FF}
+PING ={'GLITCHED', 'DREAMSPACE', 'CYBERSPACE'}
 CLIP_COLOURS = ((10 ** 10, 0xFFC94D), (10 ** 9, 0xB38CFF), (10 ** 8, 0x58B9FF), (1, EMBED_GOOD))  # by rarity
 MERCHANT_COLOURS = {'Rin': 0xFF8C00, 'Mari': 0xFFD700, 'Jester': 0x9B59B6, 'Boss': 0x6A0DAD, 'Sinister P.': 0x6A0DAD}
 
@@ -366,7 +420,7 @@ def utc_now():
 
 
 def uk_ahead_s(t):
-    """Seconds UK time is ahead of GMT at epoch t: 1 h from the last Sunday of March to the last of October."""
+    """Seconds UK time is ahead of GMT at epoch t (summer time)."""
     y = time.gmtime(t).tm_year
     last_sunday = lambda m: (lambda d: d - (time.gmtime(d).tm_wday + 1) % 7 * 86400)(
         calendar.timegm((y, m, 31, 1, 0, 0)))
@@ -374,7 +428,7 @@ def uk_ahead_s(t):
 
 
 def next_daily(now=None):
-    """Next press in epoch seconds by internet time: just after midnight UK time, then DAILY_AGAIN_S after it."""
+    """Next daily claim time in epoch seconds: just after UK midnight, then again later."""
     now = utc_now() if now is None else now
     day = now // 86400 * 86400
     return min(t for d in (day - 86400, day, day + 86400, day + 2 * 86400)
@@ -391,6 +445,11 @@ def rune_biome(name, picked):
 def is_rare(name):
     squashed = name.upper().replace(' ', '')
     return any(p in squashed for p in PING)
+
+
+def stays(name):
+    """A rejoin now would lose this biome."""
+    return is_rare(name) or base_biome(name) in CONCERTS
 
 
 class BiomeWatcher:
@@ -418,10 +477,13 @@ class BiomeWatcher:
 
 
 def pretty(name):
+    if base_biome(name) in CONCERTS:
+        return "Ado's Concert (%s)" % base_biome(name)
     return ' '.join(w.capitalize() for w in name.split())
 
 
-stats.BIOMES = tuple(pretty(b) for b in BIOME_COLOURS)
+stats.BIOMES = tuple(pretty(b) for b in BIOME_COLOURS if b not in HALLOWEEN)
+stats.KNOWN = set(pretty(b) for b in BIOME_COLOURS)
 
 
 def clean_url(text):
@@ -429,7 +491,7 @@ def clean_url(text):
     return ''.join((text or '').split())
 
 
-def _post(webhook_url, payload, files=None, on_error=None):
+def _post(webhook_url, payload, files=None, on_error=None, on_ok=None):
     """Posts on a thread; `files` {name: png} go as attachment://name."""
     def run():
         try:
@@ -447,10 +509,16 @@ def _post(webhook_url, payload, files=None, on_error=None):
             request = urllib.request.Request(webhook_url, data=body,
                                              headers={'Content-Type': kind, 'User-Agent': 'SolsBiomeLogger/1.0'})
             urllib.request.urlopen(request, timeout=30).close()
-        except (urllib.error.URLError, OSError, ValueError) as e:
+            if on_ok:
+                on_ok()
+        except Exception as e:                          # also a half-read reply: never breaks the run
             if on_error:
                 on_error('webhook failed: %s: %s' % (type(e).__name__, e))
-    threading.Thread(target=run, daemon=True).start()
+    try:
+        threading.Thread(target=run, daemon=True).start()
+    except RuntimeError as e:                           # no thread to spare
+        if on_error:
+            on_error('webhook failed: %s' % e)
 
 
 def _timestamp():
@@ -481,7 +549,7 @@ def server_field(link):
 
 
 def post_event(webhook_url, title, description='', colour=EMBED_INFO, area='Macro', fields=(), ping='', shot=None,
-               footer=True):
+               footer=True, on_error=None, on_ok=None):
     """Posts one embed. `ping` = mentions text, `shot` = PNG under it."""
     if not webhook_url:
         return
@@ -500,7 +568,7 @@ def post_event(webhook_url, title, description='', colour=EMBED_INFO, area='Macr
     if shot:
         files['shot.png'] = shot
         embed['image'] = {'url': 'attachment://shot.png'}
-    _post(webhook_url, {'content': ping, 'embeds': [embed]}, files)
+    _post(webhook_url, {'content': ping, 'embeds': [embed]}, files, on_error, on_ok)
 
 
 def capital(text):
@@ -519,31 +587,35 @@ def span(seconds):
     return '%dh %dm' % divmod(m, 60) if m >= 60 else '%dm' % m if m else '<1m'
 
 
-def post_biome(webhook_url, name, ping=True, server='', running=None, here=None):
-    """@everyone only when `ping`. Run and server times when given."""
+def post_biome(webhook_url, name, ping=True, server='', running=None, here=None, shot=None):
+    """@everyone only when `ping`. Run and server times when given; `shot` = PNG under it."""
     fields = [('Private server', server_field(server), True)]
     if running is not None:
         fields += [('Running', span(running), True), ('This server', span(here), True)]
-    post_event(webhook_url, 'Biome Started - %s' % pretty(name), 'Found <t:%d:R>' % utc_now(),
-               biome_colour(name), 'Biome', fields, '@everyone' if ping else '',
+    found = 'Found <t:%d:R>' % utc_now()
+    if base_biome(name) in CONCERTS:
+        found += '\nEnds <t:%d:R>' % (utc_now() + CONCERTS[base_biome(name)])
+    post_event(webhook_url, 'Biome Started - %s' % pretty(name), found,
+               biome_colour(name), 'Biome', fields, '@everyone' if ping else '', shot=shot,
                footer=False)
 
 
-def post_merchant(webhook_url, name, server=''):
+def post_merchant(webhook_url, name, server='', accounts=()):
+    """`accounts` = who is in that server (multi-account mode)."""
     title = {'Boss': 'Sinister S. has spawned', 'Sinister P.': 'Sinister P. has spawned'}.get(
         name, 'Merchant Arrived - %s' % name)
+    fields = [('Private server', server_field(server), True)]
+    if accounts:
+        fields.append(('Accounts', ', '.join(accounts), True))
     post_event(webhook_url, title, 'Found <t:%d:R>' % utc_now(),
-               MERCHANT_COLOURS.get(name, EMBED_GOLD), 'Merchant', [('Private server', server_field(server), True)],
-               footer=False)
+               MERCHANT_COLOURS.get(name, EMBED_GOLD), 'Merchant', fields, footer=False)
 
 
 def post_shot(webhook_url, title, colour, ping='', detail='', area='Macro', fields=()):
     """Posts a screenshot of Roblox."""
     if not webhook_url:
         return
-    buf = io.BytesIO()
-    Image.fromarray(game.grab(game.client_box((0.0, 0.0, 1.0, 1.0)))).save(buf, 'PNG')
-    post_event(webhook_url, title, detail, colour, area, fields, mention(ping), buf.getvalue())
+    post_event(webhook_url, title, detail, colour, area, fields, mention(ping), game.shot_png())
 
 
 def append_history(biome):
@@ -646,14 +718,13 @@ def install(new, exe, pid, zipped):
 
 # ================================================================ widgets
 class Check(tk.Canvas):
-    """Drawn checkbox."""
-    SIDE, R = 20, 5
+    """Drawn on/off switch (kept the old name: every setting row uses it)."""
+    W, H = 34, 20
 
     def __init__(self, parent, variable, side=None):
-        self.pad = 3
         if side:
-            self.SIDE, self.R = side, max(3, side // 4)
-        tk.Canvas.__init__(self, parent, width=self.SIDE + 6, height=self.SIDE + 6, bg=PANEL,
+            self.W, self.H = int(side * 1.7), side
+        tk.Canvas.__init__(self, parent, width=self.W + 4, height=self.H + 4, bg=parent.cget('bg'),
                            highlightthickness=0, bd=0, cursor='hand2')
         self.var = variable
         self.bind('<Button-1>', lambda e: self.var.set(not self.var.get()))
@@ -665,26 +736,20 @@ class Check(tk.Canvas):
     def _draw(self, hover=False):
         self.delete('all')
         on = bool(self.var.get())
-        p, s, r = self.pad, self.SIDE, self.R
-        fill, line = (ACCENT if on else SUNK), (ACCENT if on or hover else EDGE)
-        x0, y0, x1, y1 = p, p, p + s, p + s
-        corners = ((x0, y0, 90), (x1 - 2 * r, y0, 0), (x0, y1 - 2 * r, 180), (x1 - 2 * r, y1 - 2 * r, 270))
-        for cx, cy, start in corners:
-            self.create_arc(cx, cy, cx + 2 * r, cy + 2 * r, start=start, extent=90, style='pieslice',
-                            fill=fill, outline=fill)
-        self.create_rectangle(x0 + r, y0, x1 - r, y1, fill=fill, outline=fill)
-        self.create_rectangle(x0, y0 + r, x1, y1 - r, fill=fill, outline=fill)
-        for edge in ((x0 + r, y0, x1 - r, y0), (x0 + r, y1, x1 - r, y1), (x0, y0 + r, x0, y1 - r), (x1, y0 + r, x1, y1 - r)):
-            self.create_line(*edge, fill=line)
-        for cx, cy, start in corners:
-            self.create_arc(cx, cy, cx + 2 * r, cy + 2 * r, start=start, extent=90, style='arc', outline=line)
-        if on:
-            self.create_line(p + s * 0.26, p + s * 0.52, p + s * 0.44, p + s * 0.70, p + s * 0.76, p + s * 0.30,
-                             fill=BG, width=2, capstyle='round', joinstyle='round')
+        w, h, p = self.W, self.H, 2
+        r = h / 2
+        track = TEXT if on else ('#38383c' if hover else '#2e2e31')
+        self.create_oval(p, p, p + h, p + h, fill=track, outline=track)
+        self.create_oval(p + w - h, p, p + w, p + h, fill=track, outline=track)
+        self.create_rectangle(p + r, p, p + w - r, p + h, fill=track, outline=track)
+        k = h - 6
+        x = p + w - 3 - k if on else p + 3
+        knob = BG if on else MUTED
+        self.create_oval(x, p + 3, x + k, p + 3 + k, fill=knob, outline=knob)
 
 
 class Slider(tk.Canvas):
-    """Drawn slider: rounded track filled up to a round knob, marks under it. Click, drag or scroll."""
+    """Slider with a rounded track and marks. Click, drag or scroll."""
     W, H = 210, 40
 
     def __init__(self, parent, variable, lo, hi, step, marks, bg=PANEL):
@@ -796,8 +861,28 @@ class Switch(tk.Canvas):
             self.create_text(1 + w * i + w / 2, h / 2 + 1, text=text, fill=colour, font=(UIB, 9))
 
 
+def whole(text, default):
+    text = str(text).strip()
+    return int(text) if text.isdigit() else default
+
+
+def dark_title(win):
+    """Dark title bar to match, once the window is on screen."""
+    try:
+        hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+        on = ctypes.c_int(1)
+        if ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(on), 4):
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 19, ctypes.byref(on), 4)
+        ctypes.windll.user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x27)     # redraw the frame now
+    except Exception:
+        pass
+
+
 def card(parent, **pack):
     f = tk.Frame(parent, bg=PANEL, highlightthickness=1, highlightbackground=EDGE, highlightcolor=EDGE)
+    pack.setdefault('padx', 28)
+    if pack.get('padx') == 16:
+        pack['padx'] = 28
     f.pack(**pack)
     return f
 
@@ -807,15 +892,16 @@ def rule(parent, padx=22):
 
 
 def entry(parent, var, **kw):
-    return tk.Entry(parent, textvariable=var, bg=SUNK, fg=TEXT, insertbackground=ACCENT, relief='flat',
-                    highlightthickness=1, highlightbackground=EDGE, highlightcolor=ACCENT, **kw)
+    return tk.Entry(parent, textvariable=var, bg=SUNK, fg=TEXT, insertbackground=TEXT, relief='flat',
+                    highlightthickness=1, highlightbackground=EDGE, highlightcolor=PINK, **kw)
 
 
 class Calibrate(tk.Toplevel):
-    """Button calibrator. Set records your next click, which still reaches Roblox."""
+    """Calibrate button spots. Set records your next click, which still goes through."""
 
     def __init__(self, app, points=None):
         tk.Toplevel.__init__(self, app.root, bg=BG)
+        self.after(30, lambda: dark_title(self))
         self.app = app
         self.only = points is not None          # only these buttons (Play, Contract)
         sections = [(None, points)] if points else [
@@ -1070,15 +1156,19 @@ class App:
         self._toast = None
         self._key_stop = False          # F2: say 'stopped' when done
         self.played = False             # claim daily rewards once back in
-        self.rune_biomes, self.rune_wait, self.rune_due, self.rune_tries = set(), 0, None, 0
+        self.hold_biomes = set(HOLD_BIOMES)
         self.selector_biome, self.selector_due, self.selector_refused, self.selector_missed = None, None, 0, 0
         self.pop_biomes, self.pop_due, self.pop_list = set(), None, {}
         self.pop_left = None                # left after an interrupted pop
         self.rejoining = False
+        self.resting = False            # main loop napping: alts may take focus
+        self.hunting = False            # Player Hunt wears its own aura
+        self.hunt_end = -1e9
+        self.multi_halt = None
         self.watch = None
         self.merchant_detect = False
         self.block_on = False       # Tk vars are UI-thread only
-        self.blocked = {}           # file key: when Roblox last read the real one (ms)
+        self.blocked = {}           # when Roblox last read the real file (ms)
         self.block_at, self.block_undone = {}, False   # last write per block
         self.block_path = None
         self.block_lock = threading.Lock()
@@ -1096,7 +1186,7 @@ class App:
         self.crack_on = False       # crack after a merchant or rejoin
         self.in_dimension = True    # merchants and rejoins leave it
         self.equip_due = None       # monotonic, None = not due
-        self.equip_busy_at = 0.0    # so our own equip isn't clipped as a roll
+        self.equip_busy_at = 0.0    # so our own equip isn't read as a roll
         self.aura_logged = (None, 0.0)
         self.run_wall = 0.0
         self.equip_fails = 0
@@ -1116,38 +1206,51 @@ class App:
             root.iconbitmap(default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icon.ico'))
         except tk.TclError:
             pass
+        pick_fonts(root)
         root.configure(bg=BG)
+        root.after(30, lambda: dark_title(root))
         k = root.winfo_fpixels('1i') / 96.0
-        w = min(int(470 * k), root.winfo_screenwidth() - 40)
-        root.geometry('%dx%d' % (w, int(900 * k)))
-        self.body = self._scroller(root)
+        w = min(int(1140 * k), root.winfo_screenwidth() - 40)
+        h = min(int(760 * k), tallest(root))
+        root.geometry('%dx%d+%d+%d' % (w, h, max(0, (root.winfo_screenwidth() - w) // 2), 20))
+        root.minsize(min(w, int(1000 * k)), min(h, int(480 * k)))
+        shell = tk.Frame(root, bg=BG)
+        shell.pack(fill='both', expand=True)
+        self.side = tk.Frame(shell, bg=SIDE, width=int(232 * k))
+        self.side.pack(side='left', fill='y')
+        self.side.pack_propagate(False)
+        tk.Frame(shell, bg=EDGE, width=1).pack(side='left', fill='y')
+        main = tk.Frame(shell, bg=BG)
+        main.pack(side='left', fill='both', expand=True)
+        self.body = self._scroller(main)
+        self._scroll_top = self.body.top
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.report_callback_exception = self._oops
 
+        self.tab = tk.StringVar(value='dashboard')
         self._header()
-        self.stats, self.stats_view, self.stats_custom, self.stats_win, self.stats_buttons = None, 'Last run', None, None, {}
-        self.pages = {k: tk.Frame(self.body, bg=BG) for k in ('macro', 'items', 'fishing', 'merchant', 'eden', 'credits')}
+        self.stats, self.stats_view, self.stats_custom, self.stats_buttons = None, 'Last run', None, {}
+        self.pages = {key: tk.Frame(self.body, bg=BG) for key, _, _ in PAGES}
         self._settings_card(self.pages['macro'])
-        self._biome_card(self.pages['macro'])
+        self._accounts_page(self.pages['accounts'])
+        self._biome_card(self.pages['discord'])
         self._items_card(self.pages['items'])
         self._pop_card(self.pages['items'])
         self._craft_card(self.pages['items'])
         self._fishing_card(self.pages['fishing'])
         self._merchant_card(self.pages['merchant'])
-        self._eden_card(self.pages['eden'])
+        self._eden_card(self.pages['merchant'])
         self._credits_card(self.pages['credits'])
+        self._stats_card(self.pages['biomes'])
+        self._biomes_page(self.pages['biomes'])
+        self._dashboard(self.pages['dashboard'])
         if self.eden_on.get() and self.fish_on.get():
             self.fish_on.set(False)                     # old settings: keep Eden
         self.eden_on.trace_add('write', lambda *a: self._one_of(self.eden_on, self.fish_on, 'Auto fishing'))
         self.fish_on.trace_add('write', lambda *a: self._one_of(self.fish_on, self.eden_on, 'Eden detector'))
-        self._buttons()
-        self._footer()
+        self._sidebar()
         self.tab.trace_add('write', self._show_tab)
         self._show_tab()
-        root.update_idletasks()
-        h = min(self.body.winfo_reqheight(), tallest(root))
-        root.geometry('%dx%d+%d+%d' % (w, h, max(0, (root.winfo_screenwidth() - w) // 2), 20))
-        root.minsize(min(w, int(360 * k)), min(h, int(300 * k)))
 
         self.phase('idle', DIM)
         self.cache = merchant_cache.Tracker()
@@ -1169,8 +1272,9 @@ class App:
             note('clip', 'WARN aura_list_fetch_failed fallback=saved type=%s msg="%s"' % (type(e).__name__, e))
 
     # ----------------------------------------------------------------- layout
-    def _scroller(self, root):
-        canvas = tk.Canvas(root, bg=BG, highlightthickness=0, yscrollincrement=20)
+    def _scroller(self, parent):
+        root = parent.winfo_toplevel()
+        canvas = tk.Canvas(parent, bg=BG, highlightthickness=0, yscrollincrement=20)
         canvas.pack(fill='both', expand=True)
         body = tk.Frame(canvas, bg=BG)
         win = canvas.create_window((0, 0), window=body, anchor='nw')
@@ -1182,26 +1286,83 @@ class App:
                 canvas.yview_moveto(0)
         body.bind('<Configure>', fit)
         canvas.bind('<Configure>', lambda e: (canvas.itemconfigure(win, width=e.width), fit()))
+        body.top = lambda: canvas.yview_moveto(0)
         root.bind('<MouseWheel>', lambda e: taller() and canvas.yview_scroll(int(-e.delta / 40), 'units'))
         return body
 
     def _header(self):
+        """Page title and the line under it, filled in by _show_tab."""
         bar = tk.Frame(self.body, bg=BG)
-        bar.pack(fill='x', padx=16, pady=(12, 0))
-        self.tab = tk.StringVar(value='macro')
-        tk.Label(bar, text=TITLE, bg=BG, fg=TEXT, font=(UIB, 18)).pack(anchor='w')
-        tk.Button(bar, text='Stats', command=self.open_stats, padx=12, **SMALL_BUTTON).place(relx=1.0, y=4, anchor='ne')
-        tk.Label(bar, text='Biome alerts and automation for Sol\'s RNG', bg=BG, fg=DIM,
-                 font=(UI, 9)).pack(anchor='w', pady=(3, 0))
-        Switch(bar, self.tab, (('macro', 'Macro'), ('items', 'Items'), ('fishing', 'Fishing'), ('merchant', 'Merchant'), ('eden', 'Eden'),
-                             ('credits', 'Credits')),
-               bg=BG).pack(anchor='w', pady=(10, 0))
+        bar.pack(fill='x', padx=28, pady=(22, 16))
+        self.page_title = tk.Label(bar, bg=BG, fg=TEXT, font=(UID, 21), anchor='w')
+        self.page_title.pack(fill='x')
+        self.page_sub = tk.Label(bar, bg=BG, fg=DIM, font=(UI, 10), anchor='w')
+        self.page_sub.pack(fill='x', pady=(2, 0))
+
+    def _sidebar(self):
+        side = self.side
+        top = tk.Frame(side, bg=SIDE)
+        top.pack(fill='x', padx=14, pady=(18, 18))
+        try:
+            img = Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'axolotl.png')).resize((24, 24))
+            self.side_logo = ImageTk.PhotoImage(img)
+            tk.Label(top, image=self.side_logo, bg=SIDE).pack(side='left', padx=(4, 10))
+        except (OSError, tk.TclError):
+            pass
+        tk.Label(top, text=TITLE, bg=SIDE, fg=TEXT, font=(UIB, 12)).pack(side='left')
+        tk.Label(top, text=VERSION, bg=SIDE, fg=MUTED, font=(MONO, 9)).pack(side='right')
+        self.nav = {}
+        for key, label, _ in PAGES:
+            row = tk.Label(side, text=label, bg=SIDE, fg=DIM, font=(UI, 10), anchor='w', padx=12, pady=7,
+                           cursor='hand2')
+            row.pack(fill='x', padx=10, pady=1)
+            row.bind('<Button-1>', lambda e, key=key: self.tab.set(key))
+            row.bind('<Enter>', lambda e, key=key: self.tab.get() != key and e.widget.configure(fg=TEXT))
+            row.bind('<Leave>', lambda e, key=key: self.tab.get() != key and e.widget.configure(fg=DIM))
+            self.nav[key] = row
+        self.multi_on.trace_add('write', self._multi_nav)
+        self._multi_nav()
+        foot = tk.Frame(side, bg=SIDE)
+        foot.pack(side='bottom', fill='x', padx=14, pady=(8, 16))
+        self._buttons(foot)
+        keys = tk.Frame(foot, bg=SIDE)
+        keys.pack(fill='x', pady=(10, 0))
+        for key, what in (('F1', 'start'), ('F2', 'stop')):
+            tk.Label(keys, text=key, bg=RAISED, fg=TEXT, font=(MONO, 9), padx=6, highlightthickness=1,
+                     highlightbackground=EDGE).pack(side='left')
+            tk.Label(keys, text=what, bg=SIDE, fg=DIM, font=(UI, 9)).pack(side='left', padx=(6, 14))
+
+    def _multi_nav(self, *_):
+        if self.multi_on.get():
+            multi_accounts.hold_mutex()     # a main opened before Start would be shut by the first alt
+            self.nav['accounts'].pack(fill='x', padx=10, pady=1, after=self.nav['macro'])
+        else:
+            self.nav['accounts'].pack_forget()
+            if self.tab.get() == 'accounts':
+                self.tab.set('dashboard')
 
     def _show_tab(self, *_):
-        for name, page in self.pages.items():
+        key = self.tab.get()
+        if key == 'accounts' and not self.multi_on.get():
+            self.tab.set('dashboard')
+            return
+        for page in self.pages.values():
             page.pack_forget()
-        self.pages[self.tab.get()].pack(fill='x', before=self.button_bar)
-        self.root.after_idle(self._fit_window)
+        self.pages[key].pack(fill='x', pady=(0, 24))
+        _, title, sub = next(p for p in PAGES if p[0] == key)
+        self.page_title.configure(text=title)
+        self.page_sub.configure(text=sub)
+        for name, row in getattr(self, 'nav', {}).items():
+            on = name == key
+            row.configure(bg=RAISED if on else SIDE, fg=TEXT if on else DIM, font=(UIB if on else UI, 10))
+        if key == 'biomes':
+            self._draw_stats()
+            self._fill_biomes()
+        if key == 'dashboard':
+            self._fill_recent()
+        if key == 'accounts':
+            self._tick_alts()
+        self._scroll_top()
 
     def _when(self, parent, var, **pack):
         """A frame shown only while `var` is on."""
@@ -1223,29 +1384,13 @@ class App:
     def _items_card(self, parent):
         box = card(parent, fill='x', padx=16, pady=10)
         self.auto_items = self._toggle(box, 'Auto SC + BR', 'Uses one of each as it runs out', 'auto_items')
-        rule(box)
-        self.rune_on = self._toggle(box, 'Auto Cursed Rune Fragment', 'Uses one once a picked biome has run this long',
-                                    'rune_on')
-        opts = self._when(box, self.rune_on, pady=(0, 6))
-        row = tk.Frame(opts, bg=PANEL)
-        row.pack(fill='x', padx=18, pady=(0, 0))
-        tk.Label(row, text='In', bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left')
-        picked = self.cfg.get('rune_biomes', list(RUNE_BIOMES))
-        picked = picked if isinstance(picked, list) else list(RUNE_BIOMES)
-        self.rune_in = {}
-        for name in reversed(RUNE_BIOMES):
-            var = tk.BooleanVar(value=name in picked)
-            tk.Label(row, text=pretty(name), bg=PANEL, fg=TEXT, font=(UI, 9)).pack(side='right', padx=(4, 10))
-            Check(row, var, side=16).pack(side='right')
-            var.trace_add('write', lambda *_: self._autosave_later())
-            self.rune_in[name] = var
-        self.rune_after = self._field(opts, 'Use after', str(self.cfg.get('rune_after', 0)), 'Seconds into the biome')
+        self._hold_row(box)
         rule(box)
         self.selector_on = self._toggle(box, 'Auto Biome Selector', 'Every hour',
                                         'selector_on')
         opts = self._when(box, self.selector_on, pady=(0, 10))
         row = tk.Frame(opts, bg=PANEL)
-        row.pack(fill='x', padx=18)
+        row.pack(fill='x', padx=22)
         tk.Label(row, text='Biome', bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left')
         picked = self.cfg.get('selector_biome')
         self.selector_pick = tk.StringVar(value=picked if picked in selector.DRIVES else 'HEAVEN')
@@ -1255,6 +1400,36 @@ class App:
         shown = lambda *_: pick.configure(text='%s  ▾' % pretty(self.selector_pick.get()))
         self.selector_pick.trace_add('write', shown)
         shown()
+
+    def _hold_row(self, box):
+        """Biomes waited out: no SC, BR or Biome Selector until they end."""
+        saved = self.cfg.get('hold_biomes', list(HOLD_BIOMES))
+        saved = saved if isinstance(saved, list) else list(HOLD_BIOMES)
+        self.hold_pick = {n: tk.BooleanVar(value=n in saved) for n in BIOME_COLOURS if n not in ('NORMAL',) + HALLOWEEN}
+        opts = self._when(box, self.auto_items, pady=(0, 8))
+        row = tk.Frame(opts, bg=PANEL)
+        row.pack(fill='x', padx=22)
+        tk.Label(row, text="Doesn't use in", bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left', anchor='n')
+        pick = tk.Button(row, text='Pick ▾', padx=10, **SMALL_BUTTON)
+        pick.configure(command=lambda: self._hold_menu(pick))
+        pick.pack(side='right', anchor='n')
+        names = tk.Label(row, bg=PANEL, fg=DIM, font=(UI, 9), anchor='w', justify='left', wraplength=240)
+        names.pack(side='left', fill='x', expand=True, padx=(8, 8))
+        shown = lambda *_: names.configure(text=', '.join(pretty(n) for n, v in self.hold_pick.items() if v.get())
+                                           or 'Nothing, it rerolls in every biome')
+        for var in self.hold_pick.values():
+            var.trace_add('write', shown)
+            var.trace_add('write', lambda *_: self._autosave_later())
+        shown()
+
+    def _hold_menu(self, button):
+        if getattr(self, '_menu', None) is not None:
+            self._menu.destroy()
+        menu = self._menu = tk.Menu(self.root, tearoff=0, bg=SUNK, fg=TEXT, activebackground=ACCENT, activeforeground=BG,
+                                    selectcolor=ACCENT, font=(UI, 9), relief='flat', borderwidth=0)
+        for name, var in self.hold_pick.items():
+            menu.add_checkbutton(label=pretty(name), variable=var)
+        menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
 
     def _selector_menu(self, button):
         if getattr(self, '_menu', None) is not None:
@@ -1279,11 +1454,11 @@ class App:
         line.pack(fill='x', pady=(4, 0))
         tk.Label(line, text='from 1 in', bg=PANEL, fg=DIM, font=(UI, 8)).pack(side='left')
         self.clip_from = tk.StringVar(value=str(self.cfg.get('clip_min', '1,000,000,000')))
-        entry(line, self.clip_from, width=14, justify='center', font=('Consolas', 9)).pack(side='left', padx=(6, 0), ipady=1)
+        entry(line, self.clip_from, width=14, justify='center', font=(MONO, 9)).pack(side='left', padx=(6, 0), ipady=1)
         tk.Label(line, text='quality', bg=PANEL, fg=DIM, font=(UI, 8)).pack(side='left', padx=(12, 0))
         q = self.cfg.get('clip_quality')
         self.clip_quality = tk.StringVar(value=q if q in clipper.HEIGHTS else '768p')
-        tk.Button(line, textvariable=self.clip_quality, padx=8, **dict(SMALL_BUTTON, font=('Consolas', 9), pady=1),
+        tk.Button(line, textvariable=self.clip_quality, padx=8, **dict(SMALL_BUTTON, font=(MONO, 9), pady=1),
                   command=self._next_quality).pack(side='left', padx=(6, 0))
         keys = tk.Frame(text, bg=PANEL)
         keys.pack(fill='x', pady=(4, 0))
@@ -1292,7 +1467,7 @@ class App:
         tk.Label(keys, text='use my recorder', bg=PANEL, fg=DIM, font=(UI, 8)).pack(side='left', padx=(6, 0))
         self.clip_keys = tk.StringVar(value=self.cfg.get('clip_keys') or 'Win+Alt+G')
         self.clip_key_button = tk.Button(keys, textvariable=self.clip_keys, command=self._set_clip_keys, padx=8,
-                                         **dict(SMALL_BUTTON, font=('Consolas', 9), pady=1))
+                                         **dict(SMALL_BUTTON, font=(MONO, 9), pady=1))
         self.clip_key_button.pack(side='left', padx=(6, 0))
         tk.Label(text, text='Click the key box then press your clip key', bg=PANEL, fg=DIM,
                  font=(UI, 8), anchor='w').pack(fill='x', pady=(2, 0))
@@ -1329,6 +1504,8 @@ class App:
         self.pc_speed = tk.DoubleVar(value=speed_of(saved))
         self._row(box, 'PC speed', 'Normal is 1.0x, Fast 1.4x. Slide left if your PC lags: slower mouse, longer '
                   'waits. Past Fast only the mouse gets quicker', self._speed_slider)
+        rule(box)
+        self.multi_on = self._toggle(box, 'Multi-account mode', 'Run alt accounts next to your main one', 'multi_on')
 
     def _speed_slider(self, parent):
         frame = tk.Frame(parent, bg=PANEL)
@@ -1363,7 +1540,7 @@ class App:
         opts = self._when(box, self.craft_on, pady=(0, 10))
         self.craft_names =tk.StringVar(value=self.cfg.get('craft_names', 'Heavenly Potion'))
         head = tk.Frame(opts, bg=PANEL)
-        head.pack(fill='x', padx=18, pady=(8, 4))
+        head.pack(fill='x', padx=22, pady=(8, 4))
         tk.Label(head, text='Items', bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left')
         pick = tk.Button(head, text='List ▾', padx=10, **SMALL_BUTTON)
         pick.configure(command=lambda: self._craft_menu(pick))
@@ -1385,12 +1562,32 @@ class App:
                   lambda r: tk.Button(r, text='Pick', command=self._skip_window, bg=SUNK, fg=TEXT, activebackground=EDGE,
                                       activeforeground=TEXT, relief='flat', font=(UIB, 9), padx=14, cursor='hand2',
                                       borderwidth=0, highlightthickness=1, highlightbackground=EDGE))
+        rule(box)
+        self.quest_on = self._toggle(box, 'Auto Quest Board', 'Auto claims and finishes quests. Toggle below', 'quest_on')
+        opts = self._when(box, self.quest_on, pady=(0, 10))
+        kinds = self.cfg.get('quest_kinds', ['aura', 'biome', 'meditation'])
+        self.quest_kinds = {}
+        for key, label in questboard.KINDS.items():
+            var = self.quest_kinds[key] = tk.BooleanVar(value=key in kinds)
+            self._row(opts, label, QUEST_HINTS.get(key, ''), lambda r, v=var: Check(r, v))
+        self.quest_dismiss = tk.BooleanVar(value=self.cfg.get('quest_dismiss', False))
+        self._row(opts, 'Dismiss the rest', "Off: quests it won't do stay on the board", lambda r: Check(r, self.quest_dismiss))
+        self.hunt_aura = tk.StringVar(value=self.cfg.get('hunt_aura', ''))
+        self._row(opts, 'Player Hunt aura', 'Put on in the public server; its skills are spammed',
+                  lambda r: entry(r, self.hunt_aura, width=16, font=(UI, 10)), ipady=4)
+        rule(box)
+        self.chalice_on = self._toggle(box, 'Auto Chalice', 'Offers at the Grail in each new biome for its boost',
+                                       'chalice_on')
+        picked = self.cfg.get('chalice_biomes', list(chalice.BOOST))
+        self.chalice_pick = {b: tk.BooleanVar(value=b in picked) for b in chalice.BOOST}
+        self.chalice = chalice.Boost(self.cfg.get('chalice_active'), self.cfg.get('chalice_until', 0))
 
     def _skip_window(self):
         old = getattr(self, '_skip_top', None)
         if old is not None and old.winfo_exists():          # two would save over each other
             old.destroy()
         top = self._skip_top = tk.Toplevel(self.root, bg=BG)
+        top.after(30, lambda: dark_title(top))
         top.title('Memory Match rewards')
         top.attributes('-topmost', True)
         names = memmatch.rewards()
@@ -1446,7 +1643,7 @@ class App:
         self.craft_rows[name] = row
 
     def _craft_set(self, name, on):
-        """Tick or untick a craft item; the names are kept in craft_names, commas between."""
+        """Tick or untick a craft item in craft_names."""
         names = [n for n in self._craft_picked() if n != name] + ([name] if on else [])
         if on and name not in self.craft_rows:
             self._craft_row(name)
@@ -1491,7 +1688,7 @@ class App:
             self._pop_biome(biome)
         add = tk.Button(box, text='Add biome \u25be', padx=10, **SMALL_BUTTON)
         add.configure(command=lambda: self._pop_biome_menu(add))
-        add.pack(anchor='w', padx=18, pady=(4, 10))
+        add.pack(anchor='w', padx=22, pady=(4, 10))
 
     def _pop_biome(self, biome):
         frame = tk.Frame(self.pop_box, bg=PANEL)
@@ -1514,7 +1711,7 @@ class App:
             self._menu.destroy()
         menu = self._menu = tk.Menu(self.root, tearoff=0, bg=SUNK, fg=TEXT, activebackground=ACCENT, activeforeground=BG,
                                     font=(UI, 9), relief='flat', borderwidth=0)
-        for biome in (n for n in BIOME_COLOURS if n != 'NORMAL' and n not in self.pop_frames):
+        for biome in (n for n in BIOME_COLOURS if n not in ('NORMAL',) + HALLOWEEN and n not in self.pop_frames):
             menu.add_command(label=pretty(biome), command=lambda b=biome: self._add_pop_biome(b))
         menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
 
@@ -1538,7 +1735,7 @@ class App:
         tk.Label(row, text=name, bg=PANEL, fg=ACCENT, font=(UI, 9), anchor='w').pack(side='left', padx=(18, 0))
         tk.Button(row, text='\u2715', command=lambda: self._drop_pop(biome, name), padx=6, **SMALL_BUTTON).pack(
             side='right', padx=(6, 6))
-        entry(row, amount, width=5, justify='center', font=('Consolas', 9)).pack(side='right', ipady=2)
+        entry(row, amount, width=5, justify='center', font=(MONO, 9)).pack(side='right', ipady=2)
         tk.Label(row, text='Amount', bg=PANEL, fg=DIM, font=(UI, 8)).pack(side='right', padx=(0, 6))
 
         def edited(*_):
@@ -1589,12 +1786,12 @@ class App:
         rule(box)
         self.eden_record = self._toggle(box, 'Record Eden', 'Saves a 60 second clip of Eden', 'eden_record')
         rule(box)
-        tk.Label(box, text='ID', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=18, pady=(10, 3))
+        tk.Label(box, text='ID', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22, pady=(10, 3))
         self.eden_ping = tk.StringVar(value=self.cfg.get('eden_ping', ''))
-        entry(box, self.eden_ping, font=('Consolas', 9)).pack(fill='x', padx=22, ipady=6)
+        entry(box, self.eden_ping, font=(MONO, 9)).pack(fill='x', padx=22, ipady=6)
         hint = tk.Label(box, text='Discord user id pinged for Eden',
                         bg=PANEL, fg=DIM, font=(UI, 8), anchor='w', justify='left')
-        hint.pack(fill='x', padx=18, pady=(4, 12))
+        hint.pack(fill='x', padx=22, pady=(4, 12))
         hint.bind('<Configure>', lambda e: hint.configure(wraplength=e.width))
 
     def _credits_card(self, parent):
@@ -1604,7 +1801,7 @@ class App:
                                  ('coteab.png', '@criticize.', 'Fishing logic from Coteab',
                                   'took like 2% but he wants to aurafarm so hes on here now ig')):
             row = tk.Frame(box, bg=PANEL)
-            row.pack(fill='x', padx=18, pady=14)
+            row.pack(fill='x', padx=22, pady=14)
             try:
                 img = Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), pfp)).resize((72, 72))
                 self.pfps.append(ImageTk.PhotoImage(img))
@@ -1628,11 +1825,491 @@ class App:
                 label.pack(fill='x', pady=(2, 0))
                 label.bind('<Configure>', lambda e: e.widget.configure(wraplength=e.width))
             rule(box)
-        tk.Label(box, text='Testers', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=18,
+        tk.Label(box, text='Testers', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22,
                                                                                         pady=(12, 3))
         names = tk.Label(box, text=' · '.join(TESTERS), bg=PANEL, fg=DIM, font=(UI, 9), anchor='w', justify='left')
-        names.pack(fill='x', padx=18, pady=(0, 14))
+        names.pack(fill='x', padx=22, pady=(0, 14))
         names.bind('<Configure>', lambda e: names.configure(wraplength=e.width))
+
+    # ------------------------------------------------------------ dashboard
+    def _accounts_page(self, parent):
+        box = card(parent, fill='x', pady=(0, 12))
+        head = tk.Frame(box, bg=PANEL)
+        head.pack(fill='x', padx=22, pady=(16, 8))
+        tk.Label(head, text='Alts', bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left')
+        tk.Button(head, text='Import from Roblox Account Manager', command=self._import_alts, padx=12,
+                  **SMALL_BUTTON).pack(side='right')
+        tk.Button(head, text='Add', command=self._add_alt, padx=12, **SMALL_BUTTON).pack(side='right', padx=(0, 8))
+        self.alt_rows = tk.Frame(box, bg=PANEL)
+        self.alt_rows.pack(fill='x', padx=22, pady=(0, 12))
+        self.alts, self.alt_status = [], {}
+
+        box = card(parent, fill='x', pady=(0, 12))
+        self.multi_limit = self._field(box, 'Window limit', str(self.cfg.get('multi_limit', 4)), 'Most alts open at once')
+        rule(box)
+        self.multi_stagger = self._field(box, 'Time between starts', str(self.cfg.get('multi_stagger', 8)),
+                                         'Seconds between opening one alt and the next')
+        rule(box)
+        self.multi_spares = self._toggle(box, 'Spares', 'Alts past the window limit wait, and take the place of one '
+                                         'that will not start again', 'multi_spares')
+        rule(box)
+        self.multi_age_h = self._field(box, 'Fresh start after', str(self.cfg.get('multi_age_h', 0)),
+                                       'Hours before an alt is closed and started again, 0 for never')
+        rule(box)
+        self.multi_lowcpu = self._toggle(box, 'Low CPU priority', 'Windows gives your main account the CPU first',
+                                         'multi_lowcpu')
+        rule(box)
+        self.multi_afk = tk.BooleanVar(value=self.cfg.get('multi_afk', True))
+        _, text = self._row(box, 'Anti-AFK', 'A short action in each alt window now and then',
+                            lambda r: Check(r, self.multi_afk))
+        line = tk.Frame(self._when(text, self.multi_afk), bg=PANEL)
+        line.pack(fill='x', pady=(4, 0))
+        tk.Label(line, text='every', bg=PANEL, fg=DIM, font=(UI, 8)).pack(side='left')
+        self.multi_afk_min = tk.StringVar(value=str(self.cfg.get('multi_afk_min', 10)))
+        entry(line, self.multi_afk_min, width=4, justify='center', font=(MONO, 9)).pack(side='left', padx=(6, 0), ipady=1)
+        tk.Label(line, text='min', bg=PANEL, fg=DIM, font=(UI, 8)).pack(side='left', padx=(6, 12))
+        act = self.cfg.get('multi_afk_action')
+        self.multi_afk_action = tk.StringVar(value=act if act in multi_tools.ACTIONS else 'jump')
+        Switch(line, self.multi_afk_action, (('jump', 'Jump'), ('ws', 'Walk'), ('zoom', 'Zoom')), w=56).pack(side='left')
+        rule(box)
+        self.multi_trim = self._toggle(box, 'Trim RAM', 'Frees memory from alt windows using a lot of it', 'multi_trim')
+        rule(box)
+        self._row(box, 'Tile windows', 'Puts the alt windows small, in a grid from the top left',
+                  lambda r: tk.Button(r, text='Tile', command=self._tile_alts, padx=12, **SMALL_BUTTON))
+        rule(box)
+        self.multi_low = self._toggle(box, 'Low graphics', 'Low quality and 30 FPS for every Roblox opened after this, '
+                                      'your main account too', 'multi_low')
+        self.multi_low.trace_add('write', lambda *_: self._low_graphics())
+
+        box = card(parent, fill='x', pady=(0, 12))
+        self.multi_merchants = tk.BooleanVar(value=self.cfg.get('multi_merchants', True))
+        self._row(box, 'Merchants from alts', MERCHANTS_HINT, lambda r: Check(r, self.multi_merchants))
+        rule(box)
+        self._row(box, 'Merchant fix', FIX_HINT, lambda r: tk.Button(
+            r, text='On / Off', command=self._merchant_fix_click, padx=12, **SMALL_BUTTON))
+
+        box = card(parent, fill='x')
+        tk.Label(box, text='Servers', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22, pady=(16, 8))
+        self.server_rows = tk.Frame(box, bg=PANEL)
+        self.server_rows.pack(fill='x', padx=22, pady=(0, 12))
+        self._reload_alts()
+
+    def _reload_alts(self):
+        self.alts[:] = [dict(a, main=False) for a in multi_accounts.load()]    # in place: keep() reads this list
+        for w in self.alt_rows.winfo_children():
+            w.destroy()
+        self.alt_status = {}
+        for a in self.alts:
+            line = tk.Frame(self.alt_rows, bg=PANEL)
+            line.pack(fill='x', pady=4)
+            on = tk.BooleanVar(value=a.get('on', True))
+            on.trace_add('write', lambda *_, a=a, v=on: self._alt_on(a, v.get()))
+            Check(line, on, side=18).pack(side='left')
+            tk.Label(line, text=a.get('name', ''), bg=PANEL, fg=TEXT, font=(UI, 10), width=18,
+                     anchor='w').pack(side='left', padx=(10, 0))
+            tk.Button(line, text='Remove', command=lambda a=a: self._remove_alt(a), padx=10,
+                      **SMALL_BUTTON).pack(side='right')
+            status = self.alt_status[str(a.get('user_id'))] = tk.Label(line, text='', bg=PANEL, fg=DIM, font=(UI, 9),
+                                                                        anchor='w')
+            status.pack(side='left', fill='x', expand=True, padx=(10, 0))
+        if not self.alts:
+            tk.Label(self.alt_rows, text='No alts yet: add one with its .ROBLOSECURITY cookie, or import them',
+                     bg=PANEL, fg=MUTED, font=(UI, 10), anchor='w').pack(fill='x', pady=6)
+        self._tick_alts()
+
+    def _tick_alts(self):
+        """Live parts of the Accounts page, every 2 s while it is shown."""
+        if getattr(self, '_alts_job', None):
+            self.root.after_cancel(self._alts_job)
+            self._alts_job = None
+        if self.tab.get() != 'accounts':
+            return
+        try:
+            rows = multi_scope.servers()
+            where = {n: r for r in rows for n in r['accounts']}
+            for a in self.alts:
+                s = where.get(a.get('name')) or {}
+                parts = ('Running' if str(a.get('user_id')) in multi_accounts.RUN else 'Stopped',
+                         (s.get('server') or '')[:8], pretty(s['biome']) if s.get('biome') else '')
+                self.alt_status[str(a.get('user_id'))].configure(text='   '.join(p for p in parts if p))
+            for w in self.server_rows.winfo_children():
+                w.destroy()
+            for r in rows:
+                line = tk.Frame(self.server_rows, bg=PANEL)
+                line.pack(fill='x', pady=3)
+                tk.Label(line, text=r['server'][:8], bg=PANEL, fg=DIM, font=(MONO, 9), width=10,
+                         anchor='w').pack(side='left')
+                tk.Label(line, text=pretty(r['biome']) if r['biome'] else 'Biome not seen yet', bg=PANEL, fg=TEXT,
+                         font=(UI, 10), width=18, anchor='w').pack(side='left')
+                tk.Label(line, text=', '.join(r['accounts']), bg=PANEL, fg=DIM, font=(UI, 9),
+                         anchor='w').pack(side='left', fill='x', expand=True)
+            if not rows:
+                tk.Label(self.server_rows, text='No alt in a server yet', bg=PANEL, fg=MUTED, font=(UI, 10),
+                         anchor='w').pack(fill='x', pady=6)
+        except tk.TclError:
+            return
+        self._alts_job = self.root.after(2000, self._tick_alts)
+
+    def _alt_on(self, a, on):
+        a['on'] = bool(on)
+        try:
+            multi_accounts.save(self.alts)
+        except OSError as e:
+            self.notice('Could not save: %s' % e, BAD)
+
+    def _remove_alt(self, a):
+        if messagebox.askyesno('Remove alt', 'Remove %s? Its saved sign-in is deleted.' % a.get('name'),
+                               parent=self.root):
+            multi_accounts.remove(a.get('user_id'))
+            self._reload_alts()
+
+    def _add_alt(self):
+        top = tk.Toplevel(self.root, bg=BG)
+        top.after(30, lambda: dark_title(top))
+        top.title('Add an alt')
+        top.transient(self.root)
+        tk.Label(top, text="Paste the alt's .ROBLOSECURITY cookie. It is saved locked to this Windows user", bg=BG,
+                 fg=DIM, font=(UI, 9), wraplength=420, justify='left').pack(fill='x', padx=16, pady=(14, 6))
+        cookie = tk.StringVar()
+        box = entry(top, cookie, show='•', font=(MONO, 9), width=48)
+        box.pack(fill='x', padx=16, ipady=6)
+        box.focus_set()
+        said = tk.Label(top, text='', bg=BG, fg=BAD, font=(UI, 9), anchor='w')
+        said.pack(fill='x', padx=16, pady=(6, 0))
+        bar = tk.Frame(top, bg=BG)
+        bar.pack(fill='x', padx=16, pady=(8, 14))
+
+        def done(got):
+            if not top.winfo_exists():
+                return
+            if isinstance(got, Exception):
+                said.configure(text=str(got))
+                add.configure(state='normal')
+                return
+            top.destroy()
+            self._reload_alts()
+            self.notice('Added %s' % got.get('name'), GOOD)
+
+        def go():
+            value = cookie.get()
+            cookie.set('')
+            add.configure(state='disabled')
+
+            def run():
+                try:
+                    got = multi_accounts.add(value)
+                except (OSError, ValueError) as e:
+                    got = e
+                self._set(call=lambda: done(got))
+            threading.Thread(target=run, daemon=True).start()
+        add = tk.Button(bar, text='Add', command=go, padx=12, **SMALL_BUTTON)
+        add.pack(side='right')
+        tk.Button(bar, text='Cancel', command=top.destroy, padx=12, **SMALL_BUTTON).pack(side='right', padx=(0, 8))
+        box.bind('<Return>', lambda e: go())
+
+    def _import_alts(self):
+        def run():
+            try:
+                n = multi_accounts.import_ram()
+                self._set(call=self._reload_alts, ok='Imported %d alt%s' % (n, '' if n == 1 else 's'))
+            except (OSError, ValueError) as e:
+                self._set(toast=str(e))
+        threading.Thread(target=run, daemon=True).start()
+
+    _alt_lock = threading.Lock()
+
+    def alt_news(self, line):
+        """Batch alt news into one post; a repeated line is skipped for a while."""
+        now = time.monotonic()
+        with self._alt_lock:
+            seen = self.__dict__.setdefault('_alt_seen', {})
+            if now - seen.get(line, -1e9) < ALT_REPEAT_S:
+                return
+            seen[line] = now
+            lines = self.__dict__.setdefault('_alt_lines', [])
+            lines.append(line)
+            if len(lines) > 1:
+                return
+
+        def flush():
+            with self._alt_lock:
+                got, self._alt_lines = self._alt_lines, []
+            ok = all(m.startswith('Starting ') for m in got)
+            post_event(self.url, 'Alts started' if ok else 'Alt accounts', '\n'.join(got)[:4000],
+                       EMBED_GOOD if ok else EMBED_BAD, 'Accounts')
+        timer = threading.Timer(ALT_BURST_S, flush)
+        timer.daemon = True
+        timer.start()
+
+    def _alt_pids(self):
+        return [r['pid'] for r in list(multi_accounts.RUN.values())]
+
+    def _tile_alts(self):
+        if not multi_tools.tile(self._alt_pids()):
+            self.notice('No alt window open', DIM)
+
+    def _merchant_fix(self, on=None):
+        """Flips it (or sets `on`). Raises OSError when Windows won't allow it."""
+        on = not multi_tools.merchant_fix_on() if on is None else bool(on)
+        try:
+            multi_tools.merchant_fix(on)
+        except OSError as e:
+            note('multi', 'WARN merchant_fix_failed on=%s msg="%s"' % (str(on).lower(), e))
+            raise
+        note('multi', 'merchant_fix on=%s' % str(on).lower())
+        return on
+
+    def _merchant_fix_click(self):
+        try:
+            on = self._merchant_fix()
+            self.notice('Merchant fix %s for Roblox opened after this' % ('on' if on else 'off'), GOOD)
+        except OSError as e:
+            self.notice('Merchant fix not changed: %s' % e, BAD)
+
+    def _low_graphics(self):
+        try:
+            multi_tools.low_graphics(bool(self.multi_low.get()))
+        except OSError as e:
+            self.notice('Could not change graphics: %s' % e, BAD)
+
+    def start_alts(self):
+        """Alts next to the main account until the run ends; they keep running after it."""
+        multi_accounts.hold_mutex()
+        halt = self.multi_halt = threading.Event()
+        say = lambda m: note('multi', m)
+        jobs = [(multi_accounts.keep, (self.alts, self.server_link, halt.is_set,
+                                       lambda m: say(m) or self.alt_news(m), whole(self.multi_limit.get(), 4),
+                                       max(2, whole(self.multi_stagger.get(), 8)), bool(self.multi_spares.get()),
+                                       whole(self.multi_age_h.get(), 0))),
+                (self._scope, (halt,))]
+        if self.multi_afk.get():
+            # ponytail: alts are poked only while the main loop naps; Auto fishing rarely naps, keep() rejoins kicked alts
+            jobs.append((multi_tools.anti_afk, (self._alt_pids, halt, say, 60 * max(1, whole(self.multi_afk_min.get(), 10)),
+                                                self.multi_afk_action.get(), lambda: self.running and not self.resting)))
+        if self.multi_trim.get():
+            jobs.append((multi_tools.trim_loop, (self._alt_pids, halt, 15, 1024, say)))
+        if self.multi_lowcpu.get():
+            jobs.append((multi_tools.low_cpu_loop, (lambda: list(multi_accounts.RUN.values()), halt)))
+        for target, args in jobs:
+            threading.Thread(target=target, args=args, daemon=True).start()
+
+    def multi_live(self):
+        """True while alt and main logs are read for biomes and merchants."""
+        return self.multi_halt is not None and not self.multi_halt.is_set()
+
+    def _scope(self, halt):
+        """Alt logs, and the main's to know its server, until the run ends."""
+        began = time.time()
+        while not halt.is_set():
+            names = {str(a.get('user_id')): a.get('name') for a in list(self.alts)}
+            logs = {names.get(uid) or uid: r['log'] for uid, r in list(multi_accounts.RUN.items()) if r.get('log')}
+            main = game.newest_log()
+            if main:
+                logs[MAIN_NAME] = main
+            try:
+                multi_scope.poll(logs, self._alt_event, began)
+            except Exception as e:
+                note('multi', 'ERROR scope_failed type=%s msg="%s"' % (type(e).__name__, e))
+            halt.wait(1.0)
+
+    def _alt_event(self, kind, name, server, data):
+        """Biome and merchant news from every account's log, once per server."""
+        if kind not in ('biome', 'merchant'):
+            return
+        row = next((r for r in multi_scope.servers() if r['server'] == server), {})
+        who = row.get('accounts', [])
+        if MAIN_NAME in who:
+            if kind == 'merchant' and self.running and self.merchant_detect:
+                self.merchant_arrived(data, 'log of %s' % name, accounts=who)
+            return
+        if name == MAIN_NAME:
+            return
+        if kind == 'merchant':
+            need = BOSS_BIOMES.get(data)
+            if not self.multi_merchants.get() or need and not rune_biome(row.get('biome') or '', {need}):
+                return
+        if not multi_scope.allow(kind, data, server):
+            return
+        note('multi', 'alt_%s name="%s" server=%s' % (kind, data, (server or '')[:8]))
+        if kind == 'biome' and not questboard.IN_PUBLIC:
+            post_biome(self.url, data, ping=is_rare(data), server=self.server_link)
+        elif kind == 'merchant':
+            post_merchant(self.url, data, self.server_link, who)
+
+    def _dashboard(self, parent):
+        top = card(parent, fill='x', pady=(0, 12))
+        inner = tk.Frame(top, bg=PANEL)
+        inner.pack(fill='x', padx=22, pady=18)
+        left = tk.Frame(inner, bg=PANEL)
+        left.pack(side='left', fill='x', expand=True)
+        tk.Label(left, text='Biome now', bg=PANEL, fg=DIM, font=(UI, 10), anchor='w').pack(fill='x')
+        line = tk.Frame(left, bg=PANEL)
+        line.pack(fill='x', pady=(6, 0))
+        self.dash_dot = tk.Canvas(line, width=16, height=16, bg=PANEL, highlightthickness=0)
+        self.dash_dot.pack(side='left', padx=(0, 10))
+        self.dash_biome = tk.Label(line, text='Not running', bg=PANEL, fg=TEXT, font=(UID, 26), anchor='w')
+        self.dash_biome.pack(side='left')
+        self.dash_since = tk.Label(line, text='', bg=PANEL, fg=DIM, font=(UI, 10), anchor='sw')
+        self.dash_since.pack(side='left', padx=(12, 0), pady=(10, 0))
+        self.dash_state = tk.Label(left, text='Press Start or F1', bg=PANEL, fg=DIM, font=(UI, 10), anchor='w')
+        self.dash_state.pack(fill='x', pady=(8, 0))
+        self.dash_alts = tk.Label(left, text='', bg=PANEL, fg=DIM, font=(UI, 10), anchor='w')
+        right = tk.Frame(inner, bg=PANEL)
+        right.pack(side='right', anchor='n')
+        self.dash_clock = tk.Label(right, text='0:00:00', bg=PANEL, fg=TEXT, font=(MONO, 18))
+        self.dash_clock.pack(anchor='e')
+        tk.Label(right, text='Running time', bg=PANEL, fg=DIM, font=(UI, 9)).pack(anchor='e')
+
+        row = tk.Frame(parent, bg=BG)
+        row.pack(fill='x', padx=28)
+        recent = tk.Frame(row, bg=PANEL, highlightthickness=1, highlightbackground=EDGE)
+        recent.pack(side='right', fill='y')
+        auto = tk.Frame(row, bg=PANEL, highlightthickness=1, highlightbackground=EDGE)
+        auto.pack(side='left', fill='both', expand=True, padx=(0, 12))
+        tk.Label(auto, text='Automation', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22,
+                                                                                            pady=(16, 8))
+        grid = tk.Frame(auto, bg=PANEL)
+        grid.pack(fill='x', padx=16, pady=(0, 16))
+        quick = (('Anti-AFK', self.anti_afk), ('Aura clips', self.clip_on), ('Keep aura on', self.equip_on),
+                 ('Reconnect', self.auto_reconnect), ('Auto SC + BR', self.auto_items), ('Auto pop', self.pop_on),
+                 ('Fishing', self.fish_on), ('Merchant buying', self.collect_on), ('Eden detector', self.eden_on))
+        for n, (label, var) in enumerate(quick):
+            cell = tk.Frame(grid, bg=SUNK, highlightthickness=1, highlightbackground=EDGE)
+            cell.grid(row=n // 3, column=n % 3, sticky='ew', padx=4, pady=4)
+            tk.Label(cell, text=label, bg=SUNK, fg=TEXT, font=(UI, 10), anchor='w').pack(side='left', padx=(12, 8),
+                                                                                       pady=8)
+            Check(cell, var, side=18).pack(side='right', padx=(0, 10))
+        for c in range(3):
+            grid.columnconfigure(c, weight=1, uniform='q')
+        tk.Label(recent, text='Recent biomes', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22,
+                                                                                                 pady=(16, 4))
+        self.recent_box = tk.Frame(recent, bg=PANEL)
+        self.recent_box.pack(fill='x', padx=22, pady=(0, 14))
+
+        hook = card(parent, fill='x', pady=(12, 0))
+        line = tk.Frame(hook, bg=PANEL)
+        line.pack(fill='x', padx=22, pady=14)
+        self.dash_hook = tk.Label(line, bg=PANEL, fg=DIM, font=(UI, 10), anchor='w')
+        self.dash_hook.pack(side='left')
+        tk.Button(line, text='Calibrate', command=self.calibrate, padx=12, **SMALL_BUTTON).pack(side='right')
+        tk.Button(line, text='Send a test', command=self.send_test, padx=12, **SMALL_BUTTON).pack(side='right',
+                                                                                              padx=(0, 8))
+        self.biome_at = 0.0
+        self.phase_text = 'idle'
+        self._tick_dash()
+
+    def _tick_dash(self):
+        """Live parts of the dashboard, every second."""
+        try:
+            name = base_biome(self.biome_now) if self.running else ''
+            colour = hexcolour(BIOME_COLOURS.get(name, 0x5b5b60))
+            self.dash_dot.delete('all')
+            self.dash_dot.create_oval(2, 2, 14, 14, fill=colour, outline=colour)
+            self.dash_biome.configure(text=pretty(name) if name else ('Waiting for a biome' if self.running
+                                                                       else 'Not running'))
+            gone = int(time.time() - self.biome_at) if self.running and self.biome_at else 0
+            self.dash_since.configure(text=('for %d min' % (gone // 60) if gone >= 60 else 'for %d s' % gone) if gone else '')
+            ran = int(time.time() - self.run_wall) if self.running and self.run_wall else 0
+            self.dash_clock.configure(text='%d:%02d:%02d' % (ran // 3600, ran // 60 % 60, ran % 60))
+            text = (self.phase_text or 'Running') if self.running else 'Press Start or F1'
+            self.dash_state.configure(text=text[:1].upper() + text[1:] if text else '')
+            if self.multi_on.get():
+                n = len(multi_accounts.RUN)
+                self.dash_alts.configure(text='%d alt%s running' % (n, '' if n == 1 else 's'))
+                self.dash_alts.pack(fill='x', pady=(2, 0))
+            else:
+                self.dash_alts.pack_forget()
+            hook = clean_url(self.webhook.get()).startswith('https://')
+            self.dash_hook.configure(text='Discord webhook set' if hook else 'No Discord webhook yet: add it in '
+                                     'Discord and server', fg=DIM if hook else MUTED)
+        except tk.TclError:
+            return
+        self.root.after(1000, self._tick_dash)
+
+    def history(self):
+        """Biomes logged so far, oldest first: [(ts, NAME)]. Unknown names are left out."""
+        out = []
+        try:
+            with open(game.HISTORY_FILE, encoding='utf-8', errors='replace') as f:
+                for line in f:
+                    try:
+                        row = json.loads(line)
+                        name = base_biome(row.get('biome'))
+                        if name in BIOME_COLOURS:
+                            out.append((float(row.get('ts') or 0), name))
+                    except (ValueError, TypeError, AttributeError):
+                        continue
+        except OSError:
+            pass
+        return out
+
+    def _fill_recent(self):
+        for w in self.recent_box.winfo_children():
+            w.destroy()
+        rows = self.history()[-5:][::-1]
+        if not rows:
+            tk.Label(self.recent_box, text='Biomes show up here once a run starts', bg=PANEL, fg=MUTED,
+                     font=(UI, 9), anchor='w').pack(fill='x', pady=6)
+        for ts, name in rows:
+            line = tk.Frame(self.recent_box, bg=PANEL)
+            line.pack(fill='x', pady=3)
+            dot = tk.Canvas(line, width=10, height=10, bg=PANEL, highlightthickness=0)
+            dot.create_oval(1, 1, 9, 9, fill=hexcolour(BIOME_COLOURS[name]), outline='')
+            dot.pack(side='left', padx=(0, 10))
+            tk.Label(line, text=pretty(name), bg=PANEL, fg=TEXT, font=(UI, 10), anchor='w').pack(side='left')
+            try:
+                at = time.strftime('%H:%M', time.localtime(ts))
+            except (ValueError, OSError, OverflowError):
+                at = ''
+            tk.Label(line, text=at, bg=PANEL, fg=MUTED,
+                     font=(MONO, 9)).pack(side='right')
+
+    def send_test(self):
+        url = clean_url(self.webhook.get())
+        if not url.startswith('https://'):
+            self.notice('Add your Discord webhook first (Discord and server)', BAD, 4000)
+            return
+        self.notice('Sending a test...', DIM, 2000)
+        post_event(url, 'Test from MMacro', 'Your webhook works', EMBED_GOOD,
+                   on_error=lambda m: self._set(toast=m), on_ok=lambda: self._set(ok='Test sent to Discord'))
+
+    # ---------------------------------------------------------- biome counts
+    def _biomes_page(self, parent):
+        box = card(parent, fill='x')
+        head = tk.Frame(box, bg=PANEL)
+        head.pack(fill='x', padx=22, pady=(16, 8))
+        tk.Label(head, text='Seen', bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left')
+        self.biome_total = tk.Label(head, bg=PANEL, fg=TEXT, font=(MONO, 18))
+        self.biome_total.pack(side='right')
+        self.biome_rows = tk.Frame(box, bg=PANEL)
+        self.biome_rows.pack(fill='x', padx=22, pady=(0, 12))
+        self.biome_unseen = tk.Label(parent, bg=BG, fg=MUTED, font=(UI, 9), anchor='w', justify='left')
+        self.biome_unseen.pack(fill='x', padx=28, pady=(10, 0))
+
+    def _fill_biomes(self):
+        for w in self.biome_rows.winfo_children():
+            w.destroy()
+        seen = {}
+        for _, name in self.history():
+            seen[name] = seen.get(name, 0) + 1
+        top = max(seen.values()) if seen else 1
+        self.biome_total.configure(text='{:,}'.format(sum(seen.values())))
+        for name, n in sorted(seen.items(), key=lambda kv: -kv[1]):
+            line = tk.Frame(self.biome_rows, bg=PANEL)
+            line.pack(fill='x', pady=4)
+            tk.Label(line, text=pretty(name), bg=PANEL, fg=TEXT, font=(UI, 10), width=24, anchor='w').pack(side='left')
+            tk.Label(line, text='{:,}'.format(n), bg=PANEL, fg=DIM, font=(MONO, 9), width=7, anchor='e').pack(side='right')
+            bar = tk.Canvas(line, height=8, bg=PANEL, highlightthickness=0)
+            bar.pack(side='left', fill='x', expand=True, padx=(8, 12))
+            colour = hexcolour(BIOME_COLOURS[name])
+            bar.bind('<Configure>', lambda e, b=bar, c=colour, f=n / top: (
+                b.delete('all'), b.create_rectangle(0, 1, e.width, 7, fill=RAISED, outline=''),
+                b.create_rectangle(0, 1, max(3, e.width * f), 7, fill=c, outline='')))
+        if not seen:
+            tk.Label(self.biome_rows, text='Nothing yet: biomes are counted while MMacro runs', bg=PANEL, fg=MUTED,
+                     font=(UI, 10), anchor='w').pack(fill='x', pady=6)
+        missing = [pretty(n) for n in BIOME_COLOURS if n not in seen and n not in HALLOWEEN]
+        self.biome_unseen.configure(text=('Not seen yet: ' + ', '.join(missing)) if missing else '')
 
     def _fishing_card(self, parent):
         box = card(parent, fill='x', padx=16, pady=10)
@@ -1642,7 +2319,7 @@ class App:
         rule(box)
         self.fish_sell, every = tk.StringVar(value=str(self.cfg.get('fish_sell', 0))), []
         self._row(box, 'Sell every', 'Fish caught before selling and 0 turns it off (off with Full bag check)',
-                  lambda r: every.append(entry(r, self.fish_sell, width=6, justify='center', font=('Consolas', 12),
+                  lambda r: every.append(entry(r, self.fish_sell, width=6, justify='center', font=(MONO, 12),
                                                disabledbackground=PANEL, disabledforeground=DIM)) or every[0], ipady=6)
         rule(box)
         self.fish_sell_all = self._toggle(box, 'Sell all', 'Sells every fish in your bag', 'fish_sell_all')
@@ -1652,7 +2329,7 @@ class App:
         self.fish_sell_amount = tk.StringVar(value=str(self.cfg.get('fish_sell_amount', 10)))
         amount = []
         self._row(box, 'Sell amount', 'Kinds of fish sold when Sell all is off',
-                  lambda r: amount.append(entry(r, self.fish_sell_amount, width=6, justify='center', font=('Consolas', 12),
+                  lambda r: amount.append(entry(r, self.fish_sell_amount, width=6, justify='center', font=(MONO, 12),
                                                 disabledbackground=PANEL, disabledforeground=DIM)) or amount[0], ipady=6)
         lock = lambda *_: amount[0].configure(state='disabled' if self.fish_sell_all.get() else 'normal')
         self.fish_sell_all.trace_add('write', lock)
@@ -1662,29 +2339,21 @@ class App:
         lock_every()
         tk.Frame(box, bg=PANEL, height=6).pack()
 
-    def open_stats(self):
-        """The stats window; one at a time."""
-        if self.stats_win is not None and self.stats_win.winfo_exists():
-            self.stats_win.deiconify()
-            self.stats_win.lift()
-            return
-        win = self.stats_win = tk.Toplevel(self.root, bg=BG)
-        win.title(TITLE + ' stats')
-        self.stats_page = self._scroller(win)
-        box = card(self.stats_page, fill='both', padx=16, pady=16)
-        tk.Label(box, text='Stats', bg=PANEL, fg=TEXT, font=(UIB, 12), anchor='w').pack(fill='x', padx=18, pady=(12, 0))
-        views = tk.Frame(box, bg=PANEL)
-        views.pack(fill='x', padx=18, pady=(6, 2))
+    def _stats_card(self, parent):
+        box = card(parent, fill='x', pady=(0, 14))
+        head = tk.Frame(box, bg=PANEL)
+        head.pack(fill='x', padx=22, pady=(16, 10))
+        tk.Label(head, text='Runs', bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left')
+        views = tk.Frame(head, bg=SUNK, highlightthickness=1, highlightbackground=EDGE)
+        views.pack(side='right')
         self.stats_buttons = {}
-        for i, view in enumerate(stats.VIEWS):
-            self.stats_buttons[view] = tk.Button(views, text=view, command=lambda v=view: self.pick_stats(v), padx=6,
-                                                 **SMALL_BUTTON)
-            self.stats_buttons[view].grid(row=i // 4, column=i % 4, sticky='ew', padx=(0, 4), pady=(0, 4))
+        for view in stats.VIEWS:
+            b = tk.Label(views, text=view, bg=SUNK, fg=DIM, font=(UI, 9), padx=9, pady=3, cursor='hand2')
+            b.pack(side='left', padx=1, pady=1)
+            b.bind('<Button-1>', lambda e, v=view: self.pick_stats(v))
+            self.stats_buttons[view] = b
         self.stats_body = tk.Frame(box, bg=PANEL)
-        self.stats_body.pack(fill='x', padx=18, pady=(8, 16))
-        win.protocol('WM_DELETE_WINDOW', lambda: (win.destroy(), setattr(self, 'stats_win', None)))
-        self.show_stats()
-        note('stats', 'stats_window_open')
+        self.stats_body.pack(fill='x', padx=22, pady=(0, 18))
 
     def pick_stats(self, view):
         if view == 'Custom':
@@ -1702,13 +2371,9 @@ class App:
         self.show_stats()
 
     def show_stats(self):
-        """Redraw the stats window for the picked view, if it's open, and fit it to the screen (UI thread)."""
-        if self.stats_win is None or not self.stats_win.winfo_exists():
-            return
-        self._draw_stats()
-        win, page = self.stats_win, self.stats_page
-        win.update_idletasks()
-        win.geometry('%dx%d' % (page.winfo_reqwidth(), min(page.winfo_reqheight(), tallest(win))))
+        """Redraw the run stats while the Stats page is open (UI thread)."""
+        if self.tab.get() == 'biomes':
+            self._draw_stats()
 
     def _draw_stats(self):
         now = time.monotonic()
@@ -1723,11 +2388,12 @@ class App:
                 time.strftime('%Y-%m-%d', time.localtime(since)), time.strftime('%Y-%m-%d', time.localtime(until - 1)))
             d = stats.total(records, since, until)
         for view, button in self.stats_buttons.items():
-            button.configure(fg=ACCENT if view == self.stats_view else TEXT)
+            on = view == self.stats_view
+            button.configure(bg=RAISED if on else SUNK, fg=TEXT if on else DIM)
         body = self.stats_body
         for w in body.winfo_children():
             w.destroy()
-        tk.Label(body, text=label, bg=PANEL, fg=DIM, font=(UI, 9), anchor='w').pack(fill='x')
+        tk.Label(body, text=label, bg=PANEL, fg=MUTED, font=(UI, 9), anchor='w').pack(fill='x')
         if d is None:
             tk.Label(body, text='Press Start to begin a run.', bg=PANEL, fg=TEXT, font=(UI, 10), anchor='w').pack(
                 fill='x', pady=(6, 0))
@@ -1736,13 +2402,13 @@ class App:
         top = tk.Frame(body, bg=PANEL)
         top.pack(fill='x', pady=(6, 0))
         for i, (name, value) in enumerate(tiles):
-            tile = tk.Frame(top, bg=SUNK, padx=10, pady=8)
+            tile = tk.Frame(top, bg=SUNK, padx=12, pady=10, highlightthickness=1, highlightbackground=EDGE)
             tile.grid(row=0, column=i, sticky='nsew', padx=(0, 6 if i < len(tiles) - 1 else 0))
             top.columnconfigure(i, weight=1, uniform='tile')
-            tk.Label(tile, text=value, bg=SUNK, fg=ACCENT, font=(UIB, 14), anchor='w').pack(fill='x')
-            tk.Label(tile, text=name, bg=SUNK, fg=DIM, font=(UI, 8), anchor='w').pack(fill='x')
+            tk.Label(tile, text=value, bg=SUNK, fg=TEXT, font=(MONO, 15), anchor='w').pack(fill='x')
+            tk.Label(tile, text=name, bg=SUNK, fg=DIM, font=(UI, 9), anchor='w').pack(fill='x', pady=(2, 0))
         grid = tk.Frame(body, bg=PANEL)
-        grid.pack(fill='x', pady=(14, 0))
+        grid.pack(fill='x', pady=(18, 0))
         grid.columnconfigure(0, weight=1, uniform='col')
         grid.columnconfigure(1, weight=1, uniform='col')
         row = col_at = 0
@@ -1755,15 +2421,15 @@ class App:
             per = 3 if wide else 1
             for k in range(per):
                 col.columnconfigure(2 * k, weight=1)
-            tk.Label(col, text=title.upper(), bg=PANEL, fg=DIM, font=(UIB, 8), anchor='w').grid(
-                row=0, column=0, columnspan=2 * per, sticky='w', pady=(0, 3))
+            tk.Label(col, text=title, bg=PANEL, fg=DIM, font=(UIB, 9), anchor='w').grid(
+                row=0, column=0, columnspan=2 * per, sticky='w', pady=(0, 4))
             down = -(-len(rows) // per)
             for j, (name, value) in enumerate(rows):
                 r, k = 1 + j % down, j // down
                 zero = value in ('0', '')
-                tk.Label(col, text=name, bg=PANEL, fg=DIM if zero else TEXT, font=(UI, 10), anchor='w').grid(
-                    row=r, column=2 * k, sticky='w')
-                tk.Label(col, text=value, bg=PANEL, fg=DIM if zero else TEXT, font=(UIB, 10), anchor='e').grid(
+                tk.Label(col, text=name, bg=PANEL, fg=MUTED if zero else TEXT, font=(UI, 10), anchor='w').grid(
+                    row=r, column=2 * k, sticky='w', pady=1)
+                tk.Label(col, text=value, bg=PANEL, fg=MUTED if zero else TEXT, font=(MONO, 10), anchor='e').grid(
                     row=r, column=2 * k + 1, sticky='e', padx=(8, 18 if k < per - 1 else 0))
             if wide:
                 row += 1
@@ -1803,7 +2469,7 @@ class App:
         self.collect_on = self._toggle(box, 'Auto merchant collection', 'Teleports to merchants and buys the items below', 'collect_on')
         rule(box)
         row = tk.Frame(box, bg=PANEL)
-        row.pack(fill='x', padx=18, pady=(10, 4))
+        row.pack(fill='x', padx=22, pady=(10, 4))
         tk.Label(row, text='Teleport to', bg=PANEL, fg=TEXT, font=(UIB, 10)).pack(side='left')
         names = ['Jester', 'Mari', 'Rin']
         picked = self.cfg.get('collect_merchants', names)
@@ -1817,14 +2483,22 @@ class App:
             self.collect_from[name] = var
         rule(box)
         head = tk.Frame(box, bg=PANEL)
-        head.pack(fill='x', padx=18, pady=(10, 0))
+        head.pack(fill='x', padx=22, pady=(10, 0))
         tk.Label(head, text='Items to buy', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(side='left')
         self.buy_count = tk.Label(head, text='', bg=PANEL, fg=ACCENT, font=(UIB, 9))
         self.buy_count.pack(side='right')
         tk.Label(box, text='Leave Amount empty to buy all they have', bg=PANEL, fg=DIM, font=(UI, 8), anchor='w', justify='left',
-                 wraplength=380).pack(fill='x', padx=18, pady=(2, 6))
+                 wraplength=380).pack(fill='x', padx=22, pady=(2, 6))
+        tabs = tk.Frame(box, bg=PANEL)
+        tabs.pack(fill='x', padx=22, pady=(0, 6))
+        self.buy_for = tk.StringVar(value=names[0])
+        self.buy_tabs = {}
+        for name in names:
+            b = tk.Button(tabs, text=name, padx=10, command=lambda n=name: self.buy_for.set(n), **SMALL_BUTTON)
+            b.pack(side='left', padx=(0, 6))
+            self.buy_tabs[name] = b
         add = tk.Frame(box, bg=PANEL)
-        add.pack(fill='x', padx=18, pady=(0, 6))
+        add.pack(fill='x', padx=22, pady=(0, 6))
         self.new_item = tk.StringVar()
         field = entry(add, self.new_item, font=(UI, 9))
         field.pack(side='left', fill='x', expand=True, ipady=5)
@@ -1838,29 +2512,51 @@ class App:
         self.item_rows = {}
         saved = self.cfg.get('buy_items')
         saved = dict(saved) if isinstance(saved, dict) else {}
+        if not set(saved) <= set(names):                # old format: one list for every merchant
+            flat = {n: v.get('qty') for n, v in saved.items() if isinstance(v, dict) and v.get('on')}
+            saved = {m: flat for m in names}
+        self.buy_lists = {}                             # {merchant: {item: amount text}}, '' = all
+        for m in names:
+            items = saved.get(m) if isinstance(saved.get(m), dict) else {}
+            self.buy_lists[m] = {str(n): '' if q is None else str(q).strip() for n, q in items.items()}
         for name, amount in shop.wanted_from_text(self.cfg.get('buy_list', '')).items():    # old text box setting
-            saved.setdefault(shop.identify(name, shop.KNOWN_ITEMS) or name, {'on': True, 'qty': amount or ''})
-        for name, item in saved.items():
-            if isinstance(item, dict) and item.get('on'):
-                self._item_row(name, item)
+            for items in self.buy_lists.values():
+                items.setdefault(shop.identify(name, shop.KNOWN_ITEMS) or name, '' if amount is None else str(amount))
+        self.buy_for.trace_add('write', lambda *_: self._show_buy_list())
+        self._show_buy_list()
+
+    def _show_buy_list(self):
+        """Rows for the picked merchant's list."""
+        pick = self.buy_for.get()
+        for m, b in self.buy_tabs.items():
+            b.configure(bg=ACCENT if m == pick else RAISED, fg=BG if m == pick else TEXT)
+        for _, _, row in self.item_rows.values():
+            row.destroy()
+        self.item_rows = {}
+        for name, qty in self.buy_lists[pick].items():
+            self._item_row(name, {'qty': qty})
+        if not self.item_rows:
+            self.items_box.configure(height=1)
         self._count_items()
+        self.root.after_idle(self._fit_window)
 
     def _item_row(self, name, saved):
         on = tk.BooleanVar(value=True)
         qty = tk.StringVar(value=str(saved.get('qty') or ''))
+        items = self.buy_lists[self.buy_for.get()]
         row = tk.Frame(self.items_box, bg=PANEL)
         row.pack(fill='x', pady=1)
         tk.Label(row, text=name, bg=PANEL, fg=ACCENT, font=(UI, 9), anchor='w').pack(side='left', padx=(6, 0))
         tk.Button(row, text='✕', command=lambda: self._drop_item(name), padx=6, **SMALL_BUTTON).pack(side='right',
                                                                                                      padx=(6, 6))
-        entry(row, qty, width=5, justify='center', font=('Consolas', 9)).pack(side='right', ipady=2)
+        entry(row, qty, width=5, justify='center', font=(MONO, 9)).pack(side='right', ipady=2)
         tk.Label(row, text='Amount', bg=PANEL, fg=DIM, font=(UI, 8)).pack(side='right', padx=(0, 6))
-        qty.trace_add('write', lambda *_: self._autosave_later())
+        qty.trace_add('write', lambda *_: (items.__setitem__(name, qty.get().strip()), self._autosave_later()))
         self.item_rows[name] = (on, qty, row)
 
     def _item_menu(self, button):
         if getattr(self, '_menu', None) is not None:
-            self._menu.destroy()                        # old menus never got freed
+            self._menu.destroy()                        # free the old menu
         menu = self._menu = tk.Menu(self.root, tearoff=0, bg=SUNK, fg=TEXT, activebackground=ACCENT, activeforeground=BG,
                        font=(UI, 9), relief='flat', borderwidth=0)
         for name in shop.KNOWN_ITEMS:
@@ -1872,9 +2568,10 @@ class App:
         name = ' '.join(self.new_item.get().split())
         if not name:
             return
-        name = shop.identify(name, shop.KNOWN_ITEMS) or name
+        name = shop.list_name(name)
         name = next((n for n in self.item_rows if n.lower() == name.lower()), name)
         if name not in self.item_rows:
+            self.buy_lists[self.buy_for.get()][name] = ''
             self._item_row(name, {})
         self.new_item.set('')
         self._count_items()
@@ -1883,6 +2580,7 @@ class App:
 
     def _drop_item(self, name):
         self.item_rows.pop(name)[2].destroy()
+        self.buy_lists[self.buy_for.get()].pop(name, None)
         if not self.item_rows:
             self.items_box.configure(height=1)
         self._count_items()
@@ -1895,38 +2593,30 @@ class App:
             self.buy_count.configure(text='%d chosen' % n if n else '')
 
     def wanted_items(self):
-        """{name: amount}, None = as many as the shop has."""
-        out = {}
-        for name, (on, qty, _) in self.item_rows.items():
-            if on.get():
-                q = qty.get().strip()
-                out[name] = int(q) if q.isdecimal() and int(q) > 0 else None
-        return out
+        """{merchant: {name: amount}}, None = as many as the shop has."""
+        return {m: {n: int(q) if q.isdecimal() and int(q) > 0 else None for n, q in items.items()}
+                for m, items in self.buy_lists.items()}
 
     def _fit_window(self):
-        """Fit the window to its contents, up to the screen."""
-        self.root.update_idletasks()
-        h = min(self.body.winfo_reqheight(), tallest(self.root))
-        if h != self.root.winfo_height():
-            self.root.geometry('%dx%d' % (self.root.winfo_width(), h))
+        """The window keeps its size and the page scrolls; kept for its many callers."""
 
     def _row(self, parent, label, hint, widget, **pack):
         """Label and hint on the left, control on the right."""
         row = tk.Frame(parent, bg=PANEL)
-        row.pack(fill='x', padx=18, pady=6)
+        row.pack(fill='x', padx=22, pady=9)
         widget(row).pack(side='right', padx=(12, 0), **pack)
         text = tk.Frame(row, bg=PANEL)
         text.pack(side='left', fill='x', expand=True)
-        tk.Label(text, text=label, bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x')
+        tk.Label(text, text=label, bg=PANEL, fg=TEXT, font=(UI, 10), anchor='w').pack(fill='x')
         if hint:
-            note = tk.Label(text, text=hint, bg=PANEL, fg=DIM, font=(UI, 8), anchor='w', justify='left', wraplength=300)
+            note = tk.Label(text, text=hint, bg=PANEL, fg=DIM, font=(UI, 9), anchor='w', justify='left', wraplength=240)
             note.pack(fill='x', pady=(2, 0))
             text.bind('<Configure>', lambda e: note.configure(wraplength=max(100, e.width)))
         return row, text
 
     def _field(self, parent, label, default, hint):
         var = tk.StringVar(value=default)
-        self._row(parent, label, hint, lambda r: entry(r, var, width=6, justify='center', font=('Consolas', 12)),
+        self._row(parent, label, hint, lambda r: entry(r, var, width=6, justify='center', font=(MONO, 12)),
                   ipady=6)
         return var
 
@@ -1935,39 +2625,32 @@ class App:
         self._row(parent, label, hint, lambda r: Check(r, var))
         return var
 
-    def _buttons(self):
-        bar = self.button_bar = tk.Frame(self.body, bg=BG)
-        bar.pack(fill='x', padx=16, pady=(0, 10))
-        self.start_b = self._button(bar, 'Start', self.start, ACCENT, BG)
-        self.stop_b = self._button(bar, 'Stop', self.stop, PANEL, TEXT)
+    def _buttons(self, parent):
+        bar = self.button_bar = tk.Frame(parent, bg=SIDE)
+        bar.pack(fill='x')
+        self.start_b = self._button(bar, 'Start', self.start, TEXT, BG)
+        self.stop_b = self._button(bar, 'Stop', self.stop, RAISED, TEXT)
         self.stop_b.configure(state='disabled')
 
     def _button(self, parent, text, cmd, bg, fg):
         b = tk.Button(parent, text=text, command=cmd, bg=bg, fg=fg, activebackground=bg, activeforeground=fg,
-                      relief='flat', disabledforeground=DIM, font=(UIB, 10), pady=9, cursor='hand2', borderwidth=0,
+                      relief='flat', disabledforeground=MUTED, font=(UIB, 10), pady=8, cursor='hand2', borderwidth=0,
                       highlightthickness=1, highlightbackground=EDGE)
-        b.pack(side='left', fill='x', expand=True, padx=(0, 10))
+        b.pack(side='left', fill='x', expand=True, padx=(0, 6))
         return b
 
     def _biome_card(self, parent):
         box = card(parent, fill='x', padx=16, pady=(0, 10))
-        tk.Label(box, text='Discord webhook', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=18, pady=(10, 3))
+        tk.Label(box, text='Discord webhook', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22, pady=(10, 3))
         self.webhook = tk.StringVar(value=self.cfg.get('webhook_url', ''))
-        entry(box, self.webhook, show='•', font=('Consolas', 9)).pack(fill='x', padx=22, ipady=6)
-        tk.Label(box, text='Gets biome and Eden pings', bg=PANEL, fg=DIM, font=(UI, 8), anchor='w').pack(fill='x', padx=18, pady=(4, 8))
+        entry(box, self.webhook, show='•', font=(MONO, 9)).pack(fill='x', padx=22, ipady=6)
+        tk.Label(box, text='Gets biome and Eden pings', bg=PANEL, fg=DIM, font=(UI, 8), anchor='w').pack(fill='x', padx=22, pady=(4, 8))
         tk.Label(box, text='Private server link', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22, pady=(0, 4))
         self.server = tk.StringVar(value=self.cfg.get('private_server', ''))
-        entry(box, self.server, font=('Consolas', 9)).pack(fill='x', padx=22, ipady=6)
+        entry(box, self.server, font=(MONO, 9)).pack(fill='x', padx=22, ipady=6)
         tk.Label(box, text='Used for reconnects and biome pings', bg=PANEL, fg=DIM, font=(UI, 8),
-                 anchor='w').pack(fill='x', padx=18, pady=(4, 8))
+                 anchor='w').pack(fill='x', padx=22, pady=(4, 8))
         tk.Frame(box, bg=PANEL, height=4).pack()
-
-    def _footer(self):
-        bar = tk.Frame(self.body, bg=BG)
-        bar.pack(fill='x', padx=16, pady=(2, 10))
-        strip = tk.Frame(bar, bg=BG)
-        strip.pack()
-        tk.Label(strip, text='F1 start   F2 stop        Made by Manas', bg=BG, fg=DIM, font=(UI, 9)).pack(side='left')
 
     # --------------------------------------------------------------- settings
     def _autosave(self):
@@ -1980,22 +2663,26 @@ class App:
             self._pending = self.root.after(800, self.remember)
 
         self._autosave_later = later
-        for var in (self.auto_items, self.rune_on, self.rune_after, self.selector_on, self.selector_pick, self.pop_on,
+        for var in (self.auto_items, self.selector_on, self.selector_pick, self.pop_on,
                     self.anti_afk, self.merchant_on, self.webhook, self.auto_reconnect, self.server,
                     self.pc_speed, self.rejoin_browser, self.eden_on, self.eden_path, self.eden_record,
                     self.eden_ping, self.fish_on, self.fish_vip, self.fish_sell, self.fish_sell_all, self.fish_full_check, self.fish_sell_amount, self.collect_on, self.clip_on, self.clip_from,
                     self.clip_quality, self.clip_key_on, self.clip_keys, self.equip_on, self.equip_name,
-                    self.craft_hp, self.craft_on, self.craft_names, self.craft_every, self.memory_on):
+                    self.craft_hp, self.craft_on, self.craft_names, self.craft_every, self.craft_readd, self.memory_on,
+                    self.quest_on, *self.quest_kinds.values(), self.quest_dismiss, self.hunt_aura,
+                    self.chalice_on, *self.chalice_pick.values(),
+                    self.multi_on, self.multi_limit, self.multi_afk, self.multi_afk_min, self.multi_afk_action,
+                    self.multi_trim, self.multi_low, self.multi_stagger, self.multi_spares, self.multi_age_h,
+                    self.multi_lowcpu, self.multi_merchants):
             var.trace_add('write', later)
 
     def remember(self):
         try:
             self.wanted = self.wanted_items()               # list edits apply mid-run too
+            self.hold_biomes = {n for n, v in self.hold_pick.items() if v.get()}
             self.pop_list = self.pop_items()
             game.save_settings({'auto_items': bool(self.auto_items.get()),
-                                'rune_on': bool(self.rune_on.get()),
-                                'rune_biomes': [n for n, v in self.rune_in.items() if v.get()],
-                                'rune_after': self.rune_delay(),
+                                'hold_biomes': [n for n, v in self.hold_pick.items() if v.get()],
                                 'selector_on': bool(self.selector_on.get()),
                                 'selector_biome': self.selector_pick.get(),
                                 'pop_on': bool(self.pop_on.get()),
@@ -2014,6 +2701,12 @@ class App:
                                 'craft_every': self.craft_minutes(),
                                 'craft_readd': bool(self.craft_readd.get()),
                                 'memory_on': bool(self.memory_on.get()),
+                                'quest_on': bool(self.quest_on.get()),
+                                'quest_kinds': [k for k, v in self.quest_kinds.items() if v.get()],
+                                'quest_dismiss': bool(self.quest_dismiss.get()),
+                                'hunt_aura': self.hunt_aura.get().strip(),
+                                'chalice_on': bool(self.chalice_on.get()),
+                                'chalice_biomes': [b for b, v in self.chalice_pick.items() if v.get()],
                                 'low_end': speed_of(self.pc_speed.get()) >= 1.5,
                                 'eden_on': bool(self.eden_on.get()),
                                 'eden_path': bool(self.eden_path.get()),
@@ -2034,9 +2727,20 @@ class App:
                                 'clip_keys': self.clip_keys.get(),
                                 'equip_on': bool(self.equip_on.get()),
                                 'equip_aura': self.equip_name.get().strip(),
-                                'buy_items': {n: {'on': bool(on.get()), 'qty': qty.get().strip()}
-                                              for n, (on, qty, _) in self.item_rows.items()},
-                                'buy_list': ''})
+                                'buy_items': {m: dict(items) for m, items in self.buy_lists.items()},
+                                'buy_list': '',
+                                'multi_on': bool(self.multi_on.get()),
+                                'multi_limit': whole(self.multi_limit.get(), 4),
+                                'multi_afk': bool(self.multi_afk.get()),
+                                'multi_afk_min': whole(self.multi_afk_min.get(), 10),
+                                'multi_afk_action': self.multi_afk_action.get(),
+                                'multi_trim': bool(self.multi_trim.get()),
+                                'multi_low': bool(self.multi_low.get()),
+                                'multi_stagger': max(2, whole(self.multi_stagger.get(), 8)),
+                                'multi_spares': bool(self.multi_spares.get()),
+                                'multi_age_h': whole(self.multi_age_h.get(), 0),
+                                'multi_lowcpu': bool(self.multi_lowcpu.get()),
+                                'multi_merchants': bool(self.multi_merchants.get())})
         except Exception:
             pass
 
@@ -2104,12 +2808,6 @@ class App:
     def sell_every(self):
         try:
             return max(0, int(self.fish_sell.get().strip() or 0))
-        except ValueError:
-            return 0
-
-    def rune_delay(self):
-        try:
-            return max(0, int(self.rune_after.get().strip() or 0))
         except ValueError:
             return 0
 
@@ -2198,8 +2896,8 @@ class App:
     def start_biomes(self, url):
         if self.biome_stop is not None and not self.biome_stop.is_set():
             return
-        if not (url.startswith('https://') or self.merchant_detect or self.clipper or self.equip_aura or self.rune_biomes
-                or self.selector_biome or self.pop_biomes):
+        if not (url.startswith('https://') or self.merchant_detect or self.clipper or self.equip_aura
+                or self.selector_biome or self.pop_biomes or self.use_items):     # 'Doesn't use in' needs the biome
             return
         self.biome_stop = threading.Event()
         threading.Thread(target=self._watch_biomes, args=(url,), daemon=True).start()
@@ -2230,8 +2928,10 @@ class App:
                 self.biome_stop = None
             self._set(biome=(failed, BAD) if failed else ('', DIM))
 
-    def merchant_arrived(self, merchant, how, url=None):
+    def merchant_arrived(self, merchant, how, url=None, accounts=()):
         """Posts a merchant once per visit and queues collection if wanted."""
+        if questboard.IN_PUBLIC:                        # public hunt server: nothing posted or visited
+            return
         posted = self._merchant_posted
         if time.time() - posted.get(merchant, 0.0) <= MERCHANT_REPEAT_S:
             return
@@ -2244,7 +2944,8 @@ class App:
             return
         posted[merchant] = time.time()
         note('merchant', 'merchant_arrived name="%s" via="%s"' % (merchant, how))
-        post_merchant(url or self.url, merchant, self.server_link or game.load_settings().get('private_server', ''))
+        post_merchant(url or self.url, merchant, self.server_link or game.load_settings().get('private_server', ''),
+                      accounts)
         self._set(phase='%s arrived' % merchant, colour=GOOD)
         if self.collect and merchant in self.collect_names:
             self.merchant_due, self.merchant_at, self.merchant_tries = merchant, time.monotonic(), 0
@@ -2256,7 +2957,7 @@ class App:
             try:
                 came = self.cache.poll()
                 said = posted = False
-                if came and self.running and self.merchant_detect:
+                if came and self.running and self.merchant_detect and not self.multi_live():   # one cache for all
                     for name in came:
                         self.merchant_arrived(name, 'cache')
                 self._keep_block()
@@ -2303,7 +3004,8 @@ class App:
                         past = self.loaded_already(wrote)
                         note('merchant', 'block_written n=%d again=%s already_loaded=%s' % (
                             len(wrote), str(bool(self.blocked)).lower(), str(bool(past)).lower()))
-                        self.got_past_block = self.got_past_block or past
+                        # alts load them too: only the main account reopens
+                        self.got_past_block = self.got_past_block or past and not self.multi_live()
                     self.blocked = {**self.blocked, **wrote}      # replaced: other threads read it
                     self.block_path = path
             elif self.blocked or self.cache.ours:
@@ -2315,7 +3017,7 @@ class App:
         self.blocked, self.block_path = {}, None
 
     def loaded_already(self, blocked=None):
-        """True if Roblox loaded a real animation before the block (it won't reread it until reopened)."""
+        """True if a real animation loaded before the block."""
         blocked = self.blocked if blocked is None else blocked
         starts = []
         for p in game.roblox_processes():
@@ -2336,11 +3038,14 @@ class App:
         if aura:
             self.aura_logged = (aura, time.time())
         if aura and aura != last_aura:
-            ours = (self.equip_aura and clipper.norm(aura) == clipper.norm(self.equip_aura)
-                    and time.monotonic() - self.equip_busy_at < 120)
+            hunt_aura = self.hunt_aura.get().strip()
+            ours = (self.hunting or hunt_aura and clipper.norm(aura) == clipper.norm(hunt_aura)   # late hunt line
+                    and time.monotonic() - self.hunt_end < 300
+                    or (self.equip_aura and clipper.norm(aura) == clipper.norm(self.equip_aura)
+                        and time.monotonic() - self.equip_busy_at < 120))
             if self.clipper and last_aura is not None and aura != '_None_' and not ours:
                 self.clip_aura(aura, line)
-            if self.equip_aura and clipper.norm(aura) != clipper.norm(self.equip_aura):
+            if self.equip_aura and not self.hunting and clipper.norm(aura) != clipper.norm(self.equip_aura):
                 note('equip', 'aura_changed worn="%s" reequip="%s"' % (aura, self.equip_aura))
                 if self.equip_due is None:
                     self.equip_due = max(time.monotonic(), self.equip_busy_at + EQUIP_GAP_S)
@@ -2349,7 +3054,7 @@ class App:
         if change:
             name, alert = change
             note('biome', 'biome_start biome="%s"' % pretty(name))
-            self.rune_biome_changed(name)
+            self.biome_at = time.time()
             self.pop_biome_changed(name)
             for boss, until in list(self._boss_seen.items()):
                 if time.monotonic() <= until and rune_biome(name, {BOSS_BIOMES[boss]}):
@@ -2358,8 +3063,10 @@ class App:
             append_history(name)
             server = self.server_link or game.load_settings().get('private_server', '')
             times = (time.time() - self.run_wall, time.monotonic() - self.joined_at) if self.running else (None, None)
-            post_biome(url, name, ping=alert, server=server, running=times[0], here=times[1])
-            self._set(biome=(pretty(name), ACCENT if alert else DIM))
+            if not questboard.IN_PUBLIC:                  # a hunt's public server: nobody wants that link
+                post_biome(url, name, ping=alert, server=server, running=times[0], here=times[1],
+                           shot=game.shot_png() if url and name in CONCERTS else None)
+            self._set(biome=(pretty(name), ACCENT if alert else DIM), recent=True)
         return last_aura
 
     def clip_aura(self, aura, line):
@@ -2383,8 +3090,9 @@ class App:
 
     # --------------------------------------------------------------- plumbing
     def phase(self, text, colour=TEXT):
-        """Status goes in the title bar."""
+        """Status goes in the title bar and on the dashboard."""
         text = (text or '').replace(' -- ', ', ').replace(' - ', ', ')
+        self.phase_text = text
         self.root.title(TITLE if not text or text == 'idle' else '%s  |  %s' % (TITLE, text))
 
     def _set(self, **kw):
@@ -2430,6 +3138,8 @@ class App:
     def _apply(self, kw):
         if 'toast' in kw:
             self.notice(kw['toast'], BAD, 12000)
+        if 'ok' in kw:
+            self.notice(kw['ok'], GOOD, 2500)
         if 'phase' in kw:
             self.phase(kw['phase'], kw.get('colour', TEXT))
         if 'stats' in kw:
@@ -2438,6 +3148,8 @@ class App:
             self.phase(*kw['biome'])
         if kw.get('key'):
             self._key_notice(kw)
+        if kw.get('recent') and self.tab.get() == 'dashboard':
+            self._fill_recent()
         if kw.get('action') == 'start' and self.running and game.ABORT:
             self.start_again = True                         # F1 while still stopping: start again after
             self.phase('stopping - starting again after it', DIM)
@@ -2459,6 +3171,8 @@ class App:
                 self.root.after(200, self.start)
         if 'update' in kw:
             self.offer_update(kw['update'])
+        if 'call' in kw:
+            kw['call']()
 
     def check_update(self):
         if not getattr(sys, 'frozen', False):
@@ -2529,7 +3243,11 @@ class App:
         self.speed = speed_of(self.pc_speed.get())
         if self.reconnect_on and not game.deeplink(self.server_link):
             self.phase('auto reconnect needs a private server link', BAD)
-            self.refused('auto reconnect is on - paste a Roblox private server link on the Macro tab')
+            self.refused('auto reconnect is on - paste a Roblox private server link in Discord and server')
+            return
+        if self.multi_on.get() and any(a.get('on') for a in self.alts) and not game.deeplink(self.server_link):
+            self.phase('multi-account mode needs a private server link', BAD)
+            self.refused('multi-account mode is on - paste a Roblox private server link in Discord and server')
             return
         if game.roblox_elevated():
             self.phase('Roblox is running as administrator', BAD)
@@ -2546,7 +3264,7 @@ class App:
         if self.collect and not self.merchant_detect:
             self.phase('auto merchant collection needs merchant detection', BAD)
             self.refused('auto merchant collection finds merchants through Roblox\'s cache - turn on Merchant detection on '
-                         'the Macro tab')
+                         'Discord and server')
             return
         self.wanted = self.wanted_items()
         self.collect_names = {n for n, v in self.collect_from.items() if v.get()}
@@ -2554,8 +3272,7 @@ class App:
         self.remember()
         self.url = clean_url(self.webhook.get())
         self.use_items = bool(self.auto_items.get())
-        self.rune_biomes = {n for n, v in self.rune_in.items() if v.get()} if self.rune_on.get() else set()
-        self.rune_wait, self.rune_due = self.rune_delay(), None
+        self.hold_biomes = {n for n, v in self.hold_pick.items() if v.get()}
         self.selector_biome = self.selector_pick.get() if self.selector_on.get() else None
         self.selector_due = time.monotonic() if self.selector_biome else None
         self.selector_refused = self.selector_missed = self.selector_stray = 0
@@ -2567,9 +3284,16 @@ class App:
         self.craft_stage, self.craft_at = None, 0.0     # Heavenly Potion: 'cauldron' (once), 'wait', 'buy'
         self.craft_short = 0                            # buy trips in a row without the fish points
         self.memory_due = None
-        if self.memory_on.get():                        # stand time from last run holds
+        if self.memory_on.get():                        # keep the time left from the last run
             self.memory_due = time.monotonic() + memory_left(game.load_settings().get('memory_at'))
         self.memory_fails = 0
+        self.quest_due, self.quest_was_on = None, False     # the main loop sends it to the board once it's on
+        self.quest_look = 0.0
+        self.quest_tried = {}                           # delivery title -> clear fails (0 = may have gone through)
+        self.quest_look_board = False                   # next visit walks the board even with every slot taken
+        self.grail_wait = None                          # biome a Resonance quest waits for
+        self.chalice_tries, self.chalice_at = {}, 0.0
+        self.biome_now = grail.current_biome()          # a biome already on at Start: the watcher skips old lines
         if self.craft_hp.get():
             if self.fish_on.get():
                 self.craft_stage = 'cauldron'
@@ -2596,6 +3320,8 @@ class App:
         self.crack_on, self.in_dimension = bool(self.eden_on.get()), True
         self.run_wall, self.equip_busy_at, self.equip_fails = time.time(), -EQUIP_GAP_S, 0
         self.start_biomes(self.url)
+        if self.multi_on.get():
+            self.start_alts()
         self.running = True
         self.at_cauldron, self.craft_posted = False, -1e9
         if self.craft_stage or self.craft_list:
@@ -2670,15 +3396,22 @@ class App:
                         pass
                     note('run', 'WARN run_restart reason=stall')
                     self.stop_why = ''
+        except BaseException as e:                      # SystemExit and the like skip the crash handler
+            note('crash', 'ERROR run_crash type=%s msg="%s"\n%s' % (type(e).__name__, e, traceback.format_exc()[-1500:]))
+            self.stop_why = 'macro crashed: %s' % type(e).__name__
+            raise
         finally:
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
             self.running = False
             if not getattr(self, 'stop_why', ''):
                 self.stop_why = 'run ended by itself (see logs.txt)'
+            note('run', 'run_over why="%s"' % self.stop_why)
             if self.biome_stop is not None:
                 self.biome_stop.set()
             if self.clipper is not None:
                 self.clipper.stop()
+            if self.multi_halt is not None:
+                self.multi_halt.set()                   # alts keep running
             self._set(action='idle')
 
     def nap(self, seconds, halt=None):
@@ -2714,9 +3447,9 @@ class App:
         self.got_past_block = False
         self.run_id += 1
         self.beat = time.monotonic()
-        threading.Thread(target=self._watch_connection, args=(self.run_id,), daemon=True).start()
         if not self.ready_to_play():
             game.release_all()
+            note('run', 'run_end reason="Roblox not ready" stop_pressed=%s' % str(bool(game.ABORT)).lower())
             return
         self.fit_roblox()
         if self.need_rejoin is None:
@@ -2737,9 +3470,8 @@ class App:
                                      say=lambda m: note('fishing', m),
                                      report=self.post_fishing) if self.fish_on.get() else None
         stats_due = time.monotonic() + STATS_FIRST_S
-        if self.fisher:                                 # a rune biome on the way is used first
-            self.fisher.cut = lambda: ('a Cursed Rune Fragment is due' if self.rune_due is not None
-                                       and time.monotonic() >= self.rune_due else '')
+        if self.fisher:
+            self.fisher.alive = lambda: setattr(self, 'beat', time.monotonic())
         self._set(phase='running', colour=GOOD)
         while not game.ABORT:
             self.beat = time.monotonic()                    # watchdog is for a hung call
@@ -2762,7 +3494,7 @@ class App:
                 if self.crack_on and not self.need_rejoin:
                     self.use_crack(halt, 'back to Eden\'s dimension after the rejoin')
             if (self.got_past_block and self.merchant_detect and self.reconnect_on and not self.merchant_due
-                    and not (self.fisher and self.fisher.line_out) and not is_rare(self.biome_now)):
+                    and not (self.fisher and self.fisher.line_out) and not stays(self.biome_now)):
                 self.got_past_block = False
                 note('merchant', 'WARN merchant_preloaded action=reopen_roblox at=run')
                 game.close_roblox()
@@ -2772,7 +3504,8 @@ class App:
             self.check_in_game()
             if self.need_rejoin:
                 continue
-            if time.monotonic() >= stray_due and not busy() and not fishing_now():
+            shown = self.fisher is not None or game.roblox_in_front()     # not fishing: Roblox may be behind your windows
+            if time.monotonic() >= stray_due and not busy() and not fishing_now() and shown:
                 stray_due = time.monotonic() + STRAY_EVERY_S
                 self.close_strays()
             if self.pop_due and not self.need_rejoin and fishing_now():
@@ -2801,18 +3534,16 @@ class App:
                 if self.fisher:
                     self.fisher.lost()
                 continue
-            if time.monotonic() >= stats_due and not busy() and not (self.fisher and self.fisher.line_out):
+            if time.monotonic() >= stats_due and not busy() and not (self.fisher and self.fisher.line_out) and shown:
                 stats_due = time.monotonic() + STATS_EVERY_S
                 self.stats_turn()
             if self.use_items and not game.ABORT and self.items_due():
                 self.items_turn(busy)
-            if (self.rune_due is not None and time.monotonic() >= self.rune_due and not busy()):
-                self.between_fish(busy, 'rune', 'Cursed Rune Fragment due', self.rune_turn)
             if (self.selector_due is not None and time.monotonic() >= self.selector_due and not busy()
-                    and not rune_biome(self.biome_now, HOLD_BIOMES)
+                    and not rune_biome(self.biome_now, self.hold_biomes)
                     and not self.selector_landed()):
                 self.between_fish(busy, 'selector', 'Biome Selector due', self.selector_turn)
-            if utc_now() >= self.daily_at and not busy():
+            if utc_now() >= self.daily_at and not busy() and shown:
                 self.between_fish(busy, 'daily', 'daily rewards reset', self.daily_reset_turn)
             if game.after_align and time.monotonic() >= self.daily_by and not busy() and not fishing_now():
                 game.after_align = None
@@ -2830,6 +3561,23 @@ class App:
             if (self.memory_due is not None and time.monotonic() >= self.memory_due and not busy()
                     and self.memory_on.get()):                  # switched off mid-run: not played
                 self.between_fish(busy, 'memory', 'Memory Match due', lambda: self.memory_turn(busy, halt))
+            if self.chalice_on.get() and not busy() and self.chalice_wanted():
+                self.between_fish(busy, 'chalice', 'Chalice boost', lambda: self.chalice_turn(busy))
+            if self.quest_on.get() != self.quest_was_on:          # on at Start or switched on mid-run: go soon
+                self.quest_was_on = self.quest_on.get()
+                self.quest_due = time.monotonic() if self.quest_was_on else None
+            if self.quest_on.get() and not busy() and time.monotonic() >= self.quest_look:
+                self.quest_look = time.monotonic() + QUEST_LOOK_S
+                if (self.quest_due is None or self.quest_due > time.monotonic()) and questboard.badge():
+                    note('quest', 'quest_dot_seen')
+                    self.quest_due, self.quest_look_board = time.monotonic(), True
+                elif self.grail_wait and grail.biome_is(self.biome_now or grail.current_biome(), self.grail_wait):
+                    note('quest', 'resonance_biome_started biome=%s' % self.grail_wait)
+                    self.grail_wait = None
+                    self.quest_due = time.monotonic()
+            if (self.quest_due is not None and time.monotonic() >= self.quest_due and not busy()
+                    and self.quest_on.get()):
+                self.between_fish(busy, 'quest', 'Quest Board due', lambda: self.quest_turn(busy))
             if seer is not None and not self.need_rejoin and seer.seen():
                 self.eden_found()
                 afk_due = time.monotonic() + EDEN_AFK_REST_S
@@ -2845,7 +3593,7 @@ class App:
                     note('fishing', 'ERROR fishing_step_failed type=%s msg="%s"' % (type(e).__name__, e))
                     self.fisher.lost()
                     self.nap(LOOK_EVERY_S)
-                if self.fisher.rejoin and not is_rare(self.biome_now):     # a rejoin would lose the biome
+                if self.fisher.rejoin and not stays(self.biome_now):     # a rejoin would lose the biome
                     why, self.fisher.rejoin = self.fisher.rejoin, False
                     if self.reconnect_on:
                         game.close_roblox()
@@ -2857,7 +3605,9 @@ class App:
             if self.anti_afk.get() and time.monotonic() >= afk_due and not self.need_rejoin:
                 self.jump()
                 afk_due = time.monotonic() + AFK_EVERY_S
+            self.resting = True
             self.nap(LOOK_EVERY_S)
+            self.resting = False
 
         game.release_all()
         self.stats_turn(final=True)
@@ -2868,12 +3618,17 @@ class App:
         note('run', 'run_end stop_pressed=%s' % str(bool(game.ABORT)).lower())
 
     def jump(self):
-        """Two jumps; never raises."""
+        """Jump in the background after a typing pause, then give focus back. Never raises."""
         try:
-            if game.take_foreground(tries=2) is not None:
-                note('run', 'afk_jump n=2')
-                game.tap(' ', gap=0.2)
-                game.tap(' ')
+            w = game.roblox_window()
+            if w is None:
+                return
+            end = time.monotonic() + AFK_WAIT_S
+            while not game.roblox_in_front() and game.user_idle_s() < AFK_QUIET_S and time.monotonic() < end:
+                if not self.nap(0.5, lambda: game.ABORT):
+                    return
+            if multi_tools.poke(w, 'jump'):
+                note('run', 'afk_jump background=%s' % str(not game.roblox_in_front()).lower())
         except Exception as e:
             note('run', 'WARN afk_jump_skipped type=%s msg="%s"' % (type(e).__name__, e))
 
@@ -2938,7 +3693,7 @@ class App:
         if not self.nap(eden.TALK_S, halt):
             return False
         if not game.press_point('contract', settle=0.2):
-            note('eden', 'ERROR contract_press_failed fix="Set Contract on the Eden tab"')
+            note('eden', 'ERROR contract_press_failed fix="Set Contract in Merchants and Eden"')
             return False
         return eden.signed(halt)
 
@@ -2954,7 +3709,7 @@ class App:
                 self.tell('PC was asleep', 'Nothing ran for %d minutes. MMacro keeps the PC awake, but not through a '
                           'closed lid, Sleep or a flat battery' % round(gap / 60), EMBED_BAD)
             watch = self.watch
-            if watch is not None and not self.rejoining and self.need_rejoin is None:
+            if watch is not None and not self.rejoining and self.need_rejoin is None and not self.hunting:
                 try:
                     why = watch.trouble()
                 except Exception:
@@ -2989,6 +3744,8 @@ class App:
             # old disconnect lines; no Play button = in game
             note('run', 'WARN stale_disconnect why="%s" in_game=true action=start' % why)
             why = watch.state = watch.dropped = None        # else the watcher rejoins on the old line
+        # started only now: it would flag the old line before the check above clears it
+        threading.Thread(target=self._watch_connection, args=(self.run_id,), daemon=True).start()
         if why:
             self.need_rejoin = why
             if not self.reconnect():
@@ -3011,10 +3768,13 @@ class App:
     def reconnect(self):
         """Get back in game. True once in, False only on Stop; the connection watcher waits meanwhile."""
         self.rejoining = True
+        out = time.monotonic()
         try:
             back = self._reconnect()
         finally:
             self.rejoining = False
+            gone = time.monotonic() - out          # SC/BR cooldowns don't run while out of the game
+            self.item_due = {t: due + gone for t, due in getattr(self, 'item_due', {}).items()}
         return back
 
     def _reconnect(self):
@@ -3121,7 +3881,7 @@ class App:
 
     def check_in_game(self):
         """Title screen or stuck load: click Play, and after OUT_S call it a disconnect."""
-        now, mono = time.time(), time.monotonic()      # log times are wall clock
+        now, mono = time.time(), time.monotonic()      # wall clock
         if mono < self._look_at or self.need_rejoin:
             return
         self._look_at = mono + 5
@@ -3160,7 +3920,7 @@ class App:
             note('daily', 'WARN clock_sync_failed using=pc_clock msg="%s"' % e)
 
     def daily_later(self):
-        """Daily rewards after the first reset + camera squaring since joining: the window shows late."""
+        """Claim daily rewards once the join settles; the window shows late."""
         game.after_align = self.claim_daily
         self.daily_by = time.monotonic() + DAILY_LATE_S
 
@@ -3195,9 +3955,11 @@ class App:
             if self.fisher is not None and not fishing.respawn(halt):
                 return
             game.tilt_up(halt)
-            got = shop.collect(name, self.wanted, halt, say)
+            got = shop.collect(name, self.wanted.get(name, {}), halt, say)
             moved = got is not False                    # no teleport: no crack needed
             if not got:
+                if got is None:                         # teleported, no shop: one more try at most
+                    self.merchant_tries = max(getattr(self, 'merchant_tries', 0), MERCHANT_TRIES - 1)
                 if not halt() and getattr(self, 'merchant_tries', MERCHANT_TRIES) >= MERCHANT_TRIES:
                     self.tell("Could not open %s's shop" % name, shop.why or 'The shop did not open',
                               EMBED_BAD, 'Merchant')
@@ -3225,7 +3987,18 @@ class App:
             if not halt():
                 if moved:
                     fishing.respawn(halt)
-                game.align_camera(halt)
+                fails = game.align_fails
+                if not game.align_camera(halt) and moved and not halt():
+                    game.screenshot('merchant_after.png')
+                    say('WARN merchant_leftover shot=merchant_after.png action=close_and_retry')
+                    game.align_fails = fails                    # not a strike till the cleanup is tried
+                    try:
+                        shop.close_shop()
+                    except Exception:
+                        pass
+                    self.close_guis()
+                    fishing.respawn(halt)
+                    game.align_camera(halt)
             if moved:
                 self.in_dimension = False
                 # the crack waits if this merchant is retried
@@ -3339,19 +4112,11 @@ class App:
             wait = min(EQUIP_RETRY_S * 2 ** (self.equip_fails - 1), 60 * 60)     # 5, 10, 20, 40, 60 minutes
             self.equip_due = time.monotonic() + wait
             say('WARN equip_retry attempt=%d retry_s=%d' % (self.equip_fails, wait))
-            if self.equip_fails == 1:
-                self.tell('Could not equip %s' % aura, 'Trying again in %d minutes' % (wait // 60), EMBED_BAD, 'Aura')
+            if self.equip_fails == EQUIP_TELL_AT:                    # once per losing streak
+                self.tell('Could not put %s back on' % aura, 'Tried %d times, trying again in %d minutes'
+                          % (self.equip_fails, wait // 60), EMBED_BAD, 'Aura', shot=game.shot_png())
         else:
             self.equip_due = time.monotonic()
-
-    def rune_biome_changed(self, name):
-        """A picked biome started: a Cursed Rune Fragment is due after the set time. Any other cancels it."""
-        biome = rune_biome(name, self.rune_biomes)
-        if biome is None:
-            self.rune_due = None
-            return
-        self.rune_due, self.rune_tries = time.monotonic() + self.rune_wait, 0
-        note('rune', 'rune_due biome="%s" wait_s=%d' % (pretty(biome), self.rune_wait))
 
     def _trim_memory(self):
         """Every minute: drop the idle screen reader, collect garbage, hand idle memory back to Windows."""
@@ -3397,8 +4162,7 @@ class App:
             time.sleep(0.5)
 
     def craft_again_for(self, name, why):
-        """An Auto craft item was crafted: one item is visited again now; with several, the crafted one gets an extra
-        visit to add everything if 'Add all after item crafted' is on."""
+        """Revisit a crafted Auto item: at once if it is the only one, else if 'Add all after item crafted' is on."""
         if len(self.craft_list) == 1:
             self.craft_due = time.monotonic()
             note('craft', 'craft_revisit item="%s" reason=%s' % (self.craft_list[0], why))
@@ -3411,6 +4175,18 @@ class App:
             return
         self.craft_again = item
         note('craft', 'craft_revisit item="%s" reason=%s' % (item, why))
+
+    def readd_here(self, halt, name, say):
+        """Add everything for `name` on this visit, up to 3 times. Posting stops a later trip for it."""
+        for _ in range(3):
+            if halt():
+                return
+            got = crafter.auto_start(halt, name, say)
+            say('craft_result item="%s" result=%s reason=add_all_after_crafted' % (name, got))
+            if got != 'crafted':
+                return
+            self.tell('Crafted', name, EMBED_GOOD, 'Craft', shot=crafter.last_shot)
+            self.craft_posted = time.monotonic()
 
     def crafted(self, shot=None):
         """A Heavenly Potion was crafted: Lucky Potions on a sell trip soon, else a buy trip."""
@@ -3435,6 +4211,8 @@ class App:
         """After a buy (its own trip or a sell trip): the cauldron's Auto takes them in; short: buy trips later."""
         if self.fisher.bought:                          # even if a merchant cut the walk back short
             note('craft', 'lucky_bought n=%d' % self.fisher.bought)
+            self.tell('Bought Lucky Potions', '%d at Captain Flarg, for the next Heavenly Potion' % self.fisher.bought,
+                      EMBED_GOOD, 'Craft')
             self.craft_stage, self.craft_short = 'wait', 0
             self.fisher.bought = None
         elif not halt():
@@ -3454,7 +4232,7 @@ class App:
                 why = 'the reset did not go through'
             elif not game.align_camera(halt):
                 why = 'the camera could not be set'
-            elif not fishing.walk(craftpath.ROUTE, halt):
+            elif not fishing.walk(craftpath.ROUTE if self.fish_vip.get() else craftpath.ROUTE_FREE, halt):
                 return False
             elif crafter.open_cauldron(halt):
                 return True
@@ -3492,8 +4270,7 @@ class App:
                     self.craft_at = time.monotonic() + CRAFT_RETRY_S
             again, self.craft_again = getattr(self, 'craft_again', None), None
             if again:
-                got = crafter.auto_start(halt, again, say)
-                say('craft_result item="%s" result=%s reason=add_all_after_crafted' % (again, got))
+                self.readd_here(halt, again, say)
             elif self.craft_list and self.craft_due is not None and time.monotonic() >= self.craft_due:
                 name = self.craft_list[self.craft_turn % len(self.craft_list)]
                 got = crafter.auto_start(halt, name, say)
@@ -3508,8 +4285,9 @@ class App:
                     say('craft_wait item="%s" until=crafted_notification' % name)
                 elif got or not halt():                 # failed: waits its turn too
                     self.craft_due = time.monotonic() + self.craft_minutes() * 60
-                if got == 'crafted' and self.craft_stage is None:
-                    self.craft_again_for(name, 'crafted_on_visit')
+                if (got == 'crafted' and self.craft_stage is None
+                        and (len(self.craft_list) == 1 or self.craft_readd.get())):
+                    self.readd_here(halt, name, say)    # standing here: not a walk straight back
                 if self.craft_stage is not None and name != 'Heavenly Potion' and not halt():
                     crafter.auto_back(halt, 'Heavenly Potion', say)     # its Auto took the cauldron's one Auto
         except game.NotFocused as e:
@@ -3547,9 +4325,14 @@ class App:
         if got[0] == 'played':
             self.memory_fails = 0
             self.memory_next(MEMORY_EVERY_S, keep=True)
-            say('memory_done pairs=%d/10' % got[1])
-            self.tell('Memory match completed', '%d of 10 pairs' % got[1], EMBED_GOOD if got[1] == 10 else EMBED_INFO,
-                      'Memory Match', shot=memmatch.last_shot)
+            say('memory_done pairs=%d/10 reason=%s' % (got[1], memmatch.last_why or 'unknown'))
+            ended = {'all': 'every pair found', 'halt': 'stopped early', 'time': 'took too long',
+                     'chances': 'no chances left', 'turns': 'out of turns',
+                     'turn_failed': 'a card could not be read'}.get(memmatch.last_why)
+            self.tell('Memory match completed', '%d of 10 pairs%s%s' % (
+                got[1], ', ended: ' + ended if ended else '',
+                '\nWon: ' + ', '.join(memmatch.last_won) if memmatch.last_won else ''),
+                EMBED_GOOD if got[1] == 10 else EMBED_INFO, 'Memory Match', shot=memmatch.last_shot)
         elif got[0] == 'wait':
             left = got[1]
             self.memory_fails = 0
@@ -3566,6 +4349,165 @@ class App:
             self.memory_next(wait)
             say('WARN memory_failed reason="%s" attempt=%d retry_s=%d' % (got[1], self.memory_fails, wait))
 
+    def quest_turn(self, busy):
+        """Walk to the Quest Board: claim, take, dismiss. Back in an hour while a slot is free, else on the dot."""
+        say = lambda m: note('quest', m)
+        if self.fisher:
+            self.fisher.lost()
+        picked = {k for k, v in self.quest_kinds.items() if v.get()}
+        if self.merchant_on.get():                      # the merchant visit's talk does these
+            picked |= {'mari', 'jester'}
+        vip = self.fish_vip.get()
+        got, open_ = None, []
+        try:
+            look, self.quest_look_board = getattr(self, 'quest_look_board', False), False
+            got, open_ = questboard.visit(busy, picked, vip, say,
+                                          [t for t, n in self.quest_tried.items() if n >= 2], look,
+                                          self.quest_dismiss.get())
+            board_shot, done = questboard.last_shot, {k: list(v) for k, v in questboard.last_done.items()}
+            self.quest_tried = {t: n for t, n in self.quest_tried.items()
+                                if any(questboard.same(t, o) for o, _ in open_)}
+            for title, task in open_:
+                if busy():
+                    break
+                k = questboard.kind(title, task)
+                key = next((t for t in self.quest_tried if questboard.same(t, title)), title)
+                n = self.quest_tried.get(key)
+                if k == 'delivery' and 'delivery' in picked and n != 0 and (n or 0) < 2:
+                    how = questboard.deliver(questboard.npc(task), busy, vip, say)
+                    if how:
+                        # 0 = may have gone through; 2 clear fails = dismissed
+                        # ponytail: a delivery that never shows its hand-over choice stays taken till the player acts
+                        self.quest_tried[key] = (n or 0) + 1 if how == 'failed' else 0
+                        self.quest_due = time.monotonic() + QUEST_SOON_S
+                        self.quest_look_board = True
+                elif k == 'resonance' and 'resonance' in picked:
+                    biome = grail.biome_for(title, task)
+                    if grail.biome_is(self.biome_now or grail.current_biome(), biome):
+                        self.grail_wait = None
+                        on = lambda: grail.biome_is(self.biome_now, biome)     # never up there once it's over
+                        if grail.offer(lambda: busy() or not on(), say, grail.item_for(task), vip=vip):
+                            self.quest_due = time.monotonic() + QUEST_SOON_S
+                            if chalice.key(biome):              # the same offer is the Chalice boost
+                                self.chalice_done(chalice.key(biome))
+                        elif on():                              # interrupted or missed: again while the biome lasts
+                            self.grail_wait = biome
+                        else:
+                            self.grail_wait = biome                 # biome over: waits for the next one
+                            say('resonance_dropped biome=%s now="%s"' % (biome, pretty(self.biome_now) or 'unknown'))
+                    else:
+                        if biome:
+                            self.grail_wait = biome             # the main loop calls us back when it starts
+                        say('resonance_waits biome=%s title="%s" task="%s"' % (biome, title, task))
+                elif k == 'player' and 'player' in picked and time.monotonic() < getattr(self, 'hunt_rest', 0):
+                    say('hunt_rests left_s=%d' % (self.hunt_rest - time.monotonic()))
+                elif k == 'player' and 'player' in picked:
+                    if self.fisher:
+                        self.fisher.lost()
+                    # the hunt switches servers itself: only Stop ends it
+                    self.hunting = True
+                    try:                                # halt() also beats: the stall watchdog would end a hunt
+                        why = questboard.hunt_players(lambda: setattr(self, 'beat', time.monotonic()) or game.ABORT,
+                                                      self.hunt_aura.get().strip(), self.server_link, say,
+                                                      news=lambda t, d: self.tell(t, d, EMBED_INFO, 'Quest Board'))
+                    finally:
+                        self.hunting, self.hunt_end = False, time.monotonic()
+                        if self.watch is not None:
+                            self.watch.dropped = None   # the hunt's server switches are not drops
+                        if self.equip_aura:
+                            self.equip_due = time.monotonic()   # kept aura straight back on
+                    self.quest_look_board = why != 'stopped'   # the menu can miss it finished: the board's Claim tells
+                    if why == 'timeout':                # gave up means gave up: not straight back after the board
+                        self.hunt_rest = time.monotonic() + HUNT_REST_S
+                    title, detail, colour = {
+                        'done': ('Player Hunt finished', 'All kills done', EMBED_GOOD),
+                        'dot': ('Player Hunt paused', 'A quest finished, checking the Quest Board', EMBED_INFO),
+                        'timeout': ('Player Hunt gave up', 'Not finished after %d minutes, next try in %d minutes'
+                                    % (questboard.HUNT_MIN, HUNT_REST_S // 60), EMBED_BAD),
+                        'join_failed': ('Player Hunt stopped', 'Could not join a public server', EMBED_BAD),
+                    }.get(why, ('Player Hunt stopped', 'The macro was stopped', EMBED_INFO))
+                    hunt = questboard.last_hunt
+                    self.tell(title, '%s%s\nPublic servers tried: %d' % (detail, questboard.kills(hunt['progress']),
+                                                                        hunt['servers']),
+                              colour, 'Quest Board', shot=questboard.last_shot)
+                    self.quest_due = time.monotonic() + QUEST_SOON_S
+        except game.NotFocused as e:
+            say('WARN quest_failed reason="%s"' % e)
+        if self.crack_on:
+            self.in_dimension = False
+            if not busy():
+                self.use_crack(busy, 'back to Eden\'s dimension after the Quest Board')
+        if got is None:
+            self.quest_due = time.monotonic() + (0 if busy() else QUEST_RETRY_S)
+            say('WARN quest_board_not_opened retry_s=%d' % QUEST_RETRY_S)
+            return
+        claimed, accepted, dismissed, active = got
+        if self.quest_due is None or self.quest_due <= time.monotonic():
+            self.quest_due = time.monotonic() + QUEST_EVERY_S if active < questboard.MAX_ACTIVE else None
+        say('quest_done claimed=%d accepted=%d dismissed=%d active=%d' % got)
+        if claimed or accepted or dismissed:
+            lines = ['%s %d: %s' % (what, n, ', '.join(done[k]) or '-') for what, n, k in (
+                ('Claimed', claimed, 'claim'), ('Took', accepted, 'accept'), ('Dismissed', dismissed, 'dismiss')) if n]
+            self.tell('Quests claimed' if claimed else 'Quests taken' if accepted else 'Quests dismissed',
+                      '\n'.join(lines + ['%d of %d quests active' % (active, questboard.MAX_ACTIVE)]),
+                      EMBED_GOOD if claimed or accepted else EMBED_INFO, 'Quest Board', shot=board_shot if claimed else None)
+
+    def chalice_wanted(self):
+        """The biome on now if it still needs its Grail offer, else ''."""
+        b = chalice.key(self.biome_now)
+        picked = {n for n, v in self.chalice_pick.items() if v.get()}
+        if not self.chalice.due(b, picked) or time.monotonic() < self.chalice_at:
+            return ''
+        return b if self.chalice_tries.get((b, self.biome_at), 0) < CHALICE_TRIPS else ''
+
+    def chalice_turn(self, busy):
+        """To the Grail with the biome's item; a missed offer goes again while the biome lasts."""
+        say = lambda m: note('chalice', m)
+        b = self.chalice_wanted()
+        if not b:
+            return
+        if self.fisher:
+            self.fisher.lost()
+        item = chalice.BOOST[b][0]
+        on = lambda: chalice.key(self.biome_now) == b
+        say('chalice_trip biome="%s" item="%s"' % (pretty(b), item))
+        try:
+            got = grail.offer(lambda: busy() or not on(), say, grail.squash(item), vip=self.fish_vip.get())
+        except game.NotFocused as e:
+            got = False
+            say('WARN chalice_skipped reason="%s"' % e)
+        if self.crack_on:
+            self.in_dimension = False
+            if not busy():
+                self.use_crack(busy, 'back to Eden\'s dimension after the Grail')
+        if got:
+            self.chalice_done(b)
+        elif not on():                                  # the biome ended on the way: no offer, no retry
+            say('chalice_dropped biome="%s" now="%s"' % (pretty(b), pretty(self.biome_now) or 'unknown'))
+        elif not busy():                                # cut short by a merchant or a rejoin: not counted
+            k = (b, self.biome_at)
+            self.chalice_tries[k] = self.chalice_tries.get(k, 0) + 1
+            self.chalice_at = time.monotonic() + CHALICE_RETRY_S
+            say('WARN chalice_missed biome="%s" trip=%d/%d' % (pretty(b), self.chalice_tries[k], CHALICE_TRIPS))
+
+    def chalice_done(self, b):
+        """An offer went in: the biome joins the boost, the hour starts again, a Resonance quest needs no walk."""
+        self.chalice.offered(b)
+        try:
+            game.save_settings(self.chalice.saved())
+        except Exception:
+            pass
+        names = ', '.join(pretty(n) for n in self.chalice.active)
+        luck = chalice.BOOST[b][1]
+        note('chalice', 'chalice_boost biome="%s" luck=%s active="%s"' % (pretty(b), luck, names))
+        if self.grail_wait and grail.biome_is(b, self.grail_wait):
+            self.grail_wait = None
+            self.quest_due = time.monotonic()           # done: the board claims it
+        self.tell('Chalice boost: %s (+%s luck)' % (pretty(b), chalice.pct(luck)),
+                  'Active: %s\nTotal: +%s luck, +%s roll speed\nTime left: 60 min' % (
+                      names, chalice.pct(self.chalice.luck()), chalice.pct(self.chalice.speed())),
+                  EMBED_GOOD, 'Chalice')
+
     def memory_next(self, s, keep=False):
         self.memory_due = time.monotonic() + s
         if keep:
@@ -3573,34 +4515,6 @@ class App:
                 game.save_settings({'memory_at': int(time.time() + s)})
             except Exception:
                 pass
-
-    def rune_turn(self):
-        say = lambda m: note('rune', m)
-        biome = rune_biome(self.biome_now, self.rune_biomes)
-        if biome is None:
-            say('WARN rune_skipped reason=biome_over now="%s"' % (pretty(self.biome_now) or 'unknown'))
-            self.rune_due = None
-            return
-        try:
-            used = game.item_pass(say=say, terms=(RUNE,))
-        except Exception as e:
-            used = []
-            say('ERROR rune_failed type=%s msg="%s"' % (type(e).__name__, e))
-            self.close_guis()
-        if not used and self.dropped():
-            return
-        if used is None:                                # Inventory never seen: not a miss
-            self.rune_due = time.monotonic() + RUNE_RETRY_S
-            return
-        self.rune_tries += 1
-        if used:
-            self.rune_due = None
-            self.tell('Used a Cursed Rune Fragment', pretty(biome), EMBED_GOOD, 'Rune')
-        elif self.rune_tries < RUNE_TRIES:
-            self.rune_due = time.monotonic() + RUNE_RETRY_S
-        else:
-            self.rune_due = None
-            self.tell('Cursed Rune Fragment not used', 'Ensure you have one', EMBED_BAD, 'Rune')
 
     def pop_biome_changed(self, name):
         """A picked biome started: pop now. Leaving it cancels a pop that hasn't started."""
@@ -3619,6 +4533,7 @@ class App:
         self.pop_left = None
         say = lambda m: note('pop', m)
         over = lambda: halt() or rune_biome(self.biome_now, {biome}) is None     # also stops mid-potion
+        say('pop_start biome="%s" now="%s"' % (pretty(biome), pretty(self.biome_now) or 'unknown'))
         used = []
         try:
             for name, amount in list(left.items()):
@@ -3642,7 +4557,7 @@ class App:
             say('WARN pop_interrupted left=[%s] resume=after_rejoin' % ','.join(left))
         if used:
             self.tell('Popped in %s' % pretty(biome), ', '.join(used), biome_colour(biome), 'Pop')
-        elif not halt():
+        elif not over():
             self.tell('Nothing popped in %s' % pretty(biome), 'None of the listed potions were found', EMBED_BAD, 'Pop')
 
     def selector_landed(self):
@@ -3650,7 +4565,8 @@ class App:
 
     def selector_turn(self):
         say = lambda m: note('selector', m)
-        halt = lambda: game.ABORT or self.need_rejoin is not None or self.merchant_due is not None or self.pop_due
+        halt = lambda: (game.ABORT or self.need_rejoin is not None or self.merchant_due is not None or self.pop_due
+                        or rune_biome(self.biome_now, self.hold_biomes))        # a held biome started mid-trip
         biome = self.selector_biome
         drive = selector.DRIVES[biome]
         try:
@@ -3694,9 +4610,15 @@ class App:
             self.tell('Biome Selector stopped', 'Unknown outcome: %s' % outcome, EMBED_BAD, 'Selector')
 
     def items_due(self):
+        """True when an item is due and no 'Doesn't use in' biome is on; a hold posts once per biome."""
         now = time.monotonic()
-        return (not rune_biome(self.biome_now, HOLD_BIOMES)
-                and any(now >= self.item_due.get(t, 0.0) for t in (game.BR, game.SC)))
+        due = any(now >= self.item_due.get(t, 0.0) for t in (game.BR, game.SC))
+        held = rune_biome(self.biome_now, self.hold_biomes) if due else None
+        if held and held != getattr(self, 'items_held', None):
+            self.tell('Holding SC + BR', '%s is on, using them once it ends' % pretty(held), biome_colour(held),
+                      'Auto SC + BR')
+        self.items_held = held
+        return due and not held
 
     def spend_items(self):
         """Use whichever items are due. True if menus were opened."""
@@ -3706,13 +4628,14 @@ class App:
         if not due:
             return False
         try:
-            got = game.item_pass(say=say, terms=due)
+            held = lambda: rune_biome(self.biome_now, self.hold_biomes)     # read live: a biome can start mid-trip
+            got = game.item_pass(say=say, terms=due, held=held)
             done = time.monotonic()                     # cooldown starts at Use
             if got is None:                             # Inventory never seen (cutscene): nothing was missing
                 for t in due:
                     self.item_due[t] = done + ITEM_RETRY_S
                 return True
-            cut = self.dropped()
+            cut = self.dropped() or held() and 'hold'   # held ones stay due: items_due waits the biome out
             tried = [t for t in due if t in got or not cut]
             for t in tried:
                 self.item_due[t] = done + (ITEM_EVERY_S[t] + ITEM_SPARE_S if t in got else ITEM_RETRY_S)
@@ -3811,6 +4734,12 @@ class App:
             game.release_all(focus=False)
         except Exception:
             pass
+        try:
+            if getattr(self, 'webui', None):
+                from webui import server
+                server.end_window(self.webui.proc)
+        except Exception:
+            pass
         self.root.destroy()
         os._exit(0)     # lingering threads would keep the exe alive
 
@@ -3869,6 +4798,10 @@ def only_one():
 
 
 def main():
+    if len(sys.argv) > 3 and sys.argv[1] == '--webui-window':      # the web UI's window process
+        from webui import window
+        window.main(sys.argv[2], int(sys.argv[3]))
+        return
     root = tk.Tk()
     why = only_one()
     if why:
@@ -3876,7 +4809,14 @@ def main():
         messagebox.showinfo(TITLE, why)
         sys.exit(0)
     threading.Thread(target=_clear_old_unpacks, daemon=True).start()
-    App(root)
+    app = App(root)
+    if '--tk' not in sys.argv and os.environ.get('MMACRO_TK') != '1':
+        try:
+            from webui import server
+            server.launch(app)                          # tk window stays as the fallback
+        except Exception as e:
+            note('webui', 'WARN webui_off reason="%s: %s" ui=tk' % (type(e).__name__, e))
+            root.deiconify()
     root.mainloop()
 
 

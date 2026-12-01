@@ -17,8 +17,9 @@ HISTORY = os.path.join(game.APP_DIR, 'stats.jsonl')
 VIEWS = ('Last run', 'Last hour', 'Today', 'Last 7 days', 'Last 30 days', 'All time', 'Custom')
 BOSS_NAMES = {'Boss': 'Sinister S.'}
 BIOMES = ()                     # shown biome names, set by the app
+KNOWN = set()                   # real biome names; others are bad reads, set by the app
 MERCHANTS = ('Mari', 'Jester', 'Rin', 'Sinister S.', 'Sinister P.')
-ITEMS = ('Biome Randomizer', 'Strange Controller', 'Cursed Rune Fragment')
+ITEMS = ('Biome Randomizer', 'Strange Controller')
 
 
 def read_points():
@@ -84,6 +85,8 @@ def counts_for(tag, msg):
         return {'Used: ' + f['term'].title(): 1}
     if event == 'potion_used' and f.get('potion'):
         return {'Potion: ' + f['potion']: _int(f.get('n'))}
+    if event == 'chalice_boost':
+        return {'Chalice offers': 1}
     if event == 'selector_used':
         return {'Biome Selector uses': 1}
     if event == 'reconnect_start':
@@ -223,11 +226,12 @@ def layout(d):
     fishing = [(k, c.get(k, 0)) for k in ('Fish lost', 'Sells', 'Fish points gained', 'Fish points spent')]
     items = _rows(c, 'Used: ', ITEMS) + [('Biome Selector', c.get('Biome Selector uses', 0))]
     other = [(label, c.get(k, 0)) for label, k in (('Eden found', 'Eden found'), ('Clips', 'Clips'),
+                                                   ('Chalice offers', 'Chalice offers'),
                                                    ('Daily rewards', 'Daily rewards claimed'),
                                                    ('Reconnects', 'Reconnects'), ('Runs', 'Runs'))]
     sections = [('Fishing', shown(fishing), False),
                 ('Merchants and bosses', shown(_rows(c, 'Seen: ', MERCHANTS)), False),
-                ('Biomes', shown(_rows(c, 'Biome: ', BIOMES)), True),
+                ('Biomes', shown([r for r in _rows(c, 'Biome: ', BIOMES) if r[0] in KNOWN or not KNOWN]), True),
                 ('Items used', shown(items), False),
                 ('Potions used', shown(_rows(c, 'Potion: ')), False),
                 ('Bought', shown(_rows(c, 'Bought: ')), False),

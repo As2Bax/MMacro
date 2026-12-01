@@ -22,8 +22,8 @@ FLIP_S = 3.0             # else the click was lost
 SETTLE_S = 2.5
 SHOWN_S = 0.6            # a turn takes 0.6 s
 FADE_S = 0.65            # ... and the white flash over a turned card fades with it
-READ_S = 1.0             # live: the flash can still be fading at 0.75 s, gone by ~0.8 s
-BLANK_S = 4.0            # a picture not loaded yet (new account): wait this long for it
+READ_S = 1.0             # the white flash can still be fading
+BLANK_S = 4.0            # picture not loaded yet: wait this long
 TURN_S = 8.0
 END_S = 10.0
 GAME_S = 300.0           # a good game takes ~90 s
@@ -33,6 +33,8 @@ STEP = 0.15
 CARDS = 20
 CHANCES = 10             # every pair turned costs one, matched or not
 last_shot = None         # end screen PNG, last game
+last_won = []            # 'Item xN' per matched pair, last game
+last_why = ''            # why the last game stopped: all, halt, time, chances, turns or turn_failed
 MISSES = os.path.join(game.APP_DIR, 'memory mismatches')     # wrong pairs' cards, newest 30
 SIZE = 64
 INK = 40
@@ -110,7 +112,7 @@ def _moved(a, b):
 
 
 def _off(a, b):
-    """Like _moved, best of a pixel's slide either way (cards sit at fractions of a pixel)."""
+    """Like _moved, best of a one-pixel slide either way."""
     h, w = a.shape[:2]
     return min(_moved(a[max(0, y):h + min(0, y), max(0, x):w + min(0, x)],
                       b[max(0, -y):h + min(0, -y), max(0, -x):w + min(0, -x)]) for y in (-1, 0, 1) for x in (-1, 0, 1))
@@ -284,7 +286,7 @@ def shut_board():
     img = game.grab(box)
     if img is None or img.size == 0 or not _red(img):
         return False
-    if 'close' not in ' '.join(t for t, _, _ in crafter._ocr(img)).lower():
+    if not game.fuzzy_has(' '.join(t for t, _, _ in crafter._ocr(img)), 'close'):
         return False
     for _ in range(3):
         game.click(*mid(box), park=False)
@@ -369,8 +371,7 @@ class Board:
         return None
 
     def read(self, i, face, opened=None):
-        """Colour, amount and known reward of a face up card once its white flash has faded: looks 0.1 s apart until
-        two agree, longer while its picture hasn't loaded. Its final look, or None."""
+        """Colour, amount and reward of a face-up card once its flash fades. Returns its look, or None."""
         while opened is not None and time.monotonic() < opened + FADE_S:
             if not self.wait(0.05):
                 return None
@@ -415,8 +416,7 @@ class Board:
         return None
 
     def same(self, fa, a, fb, b):
-        """Same reward: the item first (picture and colour), then the amount (as numbers if both read, else as
-        pictures). Look-alike bottles differ only in colour, so a colour that wasn't read is taken from the pictures."""
+        """Same reward: picture and colour first, then the amount."""
         ka, kb = self.names.get(a), self.names.get(b)
         ta, tb = self.tints.get(a), self.tints.get(b)
         if _blank(fa) or _blank(fb):
@@ -472,6 +472,7 @@ class Board:
         else:
             if not fresh and not known:
                 if not self.dead or self.retried:
+                    self.say('WARN turn_failed why=no_cards_left dead=%d' % len(self.dead))
                     return False
                 self.dead, self.retried = set(), True       # retry cards that wouldn't turn
                 return True
@@ -489,16 +490,20 @@ class Board:
                 if b is None:                               # only failed look-alikes: play on
                     b = next((k for k in known if k != a), None)
                 if b is None:
+                    self.say('WARN turn_failed why=no_second_card a="%s"' % self.shown(a))
                     return False
             fb = self.flip(b)
         self.turns += 1
         matched = self.verdict(a, fa, b, fb)
         if matched is None:                                 # the game may be over
             if self.over():
+                self.say('WARN turn_failed why=all_face_up_unjudged a="%s" b="%s"' % (self.shown(a), self.shown(b)))
                 return False
             matched = fa is not None and fb is not None and self.same(fa, a, fb, b)
         if matched:
             self.done |= {a, b}
+            n = self.amounts.get(a) or self.amounts.get(b)
+            last_won.append('%s%s' % (self.names.get(a) or self.names.get(b) or 'Unknown item', ' x%d' % n if n else ''))
             self.say('pair_matched n=%d a="%s" b="%s"' % (len(self.done) // 2, self.shown(a), self.shown(b)))
             return True
         for k, f in ((a, fa), (b, fb)):
@@ -516,13 +521,19 @@ class Board:
         return True
 
     def play(self):
-        """-> pairs matched, or None if the cards never showed."""
+        """-> pairs matched, or None if the cards never showed. Why it stopped goes in last_why."""
+        global last_why
         if self.ready() is None:
             return None
         end = time.monotonic() + GAME_S * game.LIMIT
+        last_why = 'turns'                                  # every one of the 4 * CARDS turns used
         for _ in range(4 * CARDS):
-            if (len(self.done) == CARDS or self.halt() or time.monotonic() > end or self.turns >= CHANCES
-                    or not self.turn()):
+            why = ('all' if len(self.done) == CARDS else 'halt' if self.halt() else
+                   'time' if time.monotonic() > end else 'chances' if self.turns >= CHANCES else None)
+            if why is None and not self.turn():
+                why = 'halt' if self.halt() else 'turn_failed'
+            if why:
+                last_why = why
                 break
         return len(self.done) // 2
 
@@ -565,8 +576,9 @@ def play(halt, say=print, skip=()):
     if got != 'ready':
         game.click(*o['shut'], park=False)
         return 'wait', (got if isinstance(got, int) else None)
-    global last_shot
-    last_shot = None
+    global last_shot, last_why
+    last_shot, last_why = None, ''
+    del last_won[:]
     board = Board(halt, say, skip)
     for _ in range(TRIES):
         game.held(START_WAIT_S)

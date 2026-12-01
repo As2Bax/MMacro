@@ -17,7 +17,7 @@ import game
 FPS = 20
 BEFORE_S = 90            # log shows the aura after its cutscene
 AFTER_S = 30
-HEIGHTS = {'768p': 768, '1080p': 1080, '1440p': 1440, '4K': 2160}     # two minutes of frames in memory
+HEIGHTS = {'768p': 768, '1080p': 1080, '1440p': 1440, '4K': 2160}
 HEIGHT = 768
 QUALITY = 75
 SHOT_S = 5               # embed picture from this long before the log line
@@ -201,7 +201,7 @@ def press_keys(text):
                                          time=0, dwExtraInfo=0))
         game.u32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
 
-    with game.INPUT_LOCK:                   # keep macro input out of the middle
+    with game.INPUT_LOCK:                   # no other input mid-press
         try:
             for code in mods + [vk]:
                 send(code, False)
