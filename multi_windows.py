@@ -345,7 +345,7 @@ def heap_value(v, kb):
 
 
 def _reg_write(v, admin=_admin):
-    if '"' in v:
+    if '"' in v or v.endswith('\\'):
         raise ValueError('unexpected value, left alone')
     admin(os.path.join(SYS32, 'reg.exe'), 'add "HKLM\\%s" /v Windows /t REG_EXPAND_SZ /d "%s" /f' % (SUBSYS, v))
 
@@ -361,7 +361,7 @@ def heap_raise(kb=HEAP_KB, admin=_admin):
     if not os.path.exists(HEAP_BAK):
         os.makedirs(game.APP_DIR, exist_ok=True)
         with open(HEAP_BAK, 'w', encoding='utf-8') as f:
-            f.write(v)
+            f.write(str(now))
     _reg_write(new, admin)
     return True
 
@@ -369,11 +369,17 @@ def heap_raise(kb=HEAP_KB, admin=_admin):
 def heap_restore(admin=_admin):
     try:
         with open(HEAP_BAK, encoding='utf-8') as f:
-            v = f.read().strip()
+            saved = f.read().strip()
     except OSError:
         raise ValueError('no backup: it was never raised from here')
-    heap_value(v, 1)            # still looks like the Windows value
-    _reg_write(v, admin)
+    m = SHARED.search(saved)            # older backups kept the whole value: only its number is used
+    kb = int(m.group(2)) if m else int(saved) if saved.isdigit() else 0
+    if not 1024 <= kb <= HEAP_KB:
+        raise ValueError('the backup does not hold a heap size, left alone')
+    v, _ = heap_now()
+    if v is None:
+        raise ValueError('could not read the Windows value')
+    _reg_write(heap_value(v, kb), admin)
     os.remove(HEAP_BAK)
 
 
