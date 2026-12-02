@@ -16,9 +16,9 @@ FIELD = re.compile(r'(\w+)=(?:"([^"]*)"|(\S+))')
 HISTORY = os.path.join(game.APP_DIR, 'stats.jsonl')
 VIEWS = ('Last run', 'Last hour', 'Today', 'Last 7 days', 'Last 30 days', 'All time', 'Custom')
 BOSS_NAMES = {'Boss': 'Sinister S.'}
-BIOMES = ()                     # shown biome names, set by the app
-KNOWN = set()                   # real biome names; others are bad reads, set by the app
-MERCHANTS = ('Mari', 'Jester', 'Rin', 'Sinister S.', 'Sinister P.')
+BIOMES = ()                     # biome names shown in the window
+KNOWN = set()                   # every real biome name (others are misreads)
+MERCHANTS = ('Mari', 'Jester', 'Rin')
 ITEMS = ('Biome Randomizer', 'Strange Controller')
 
 
@@ -100,7 +100,7 @@ def counts_for(tag, msg):
 
 class Stats:
     """One run. Points spent between two reads (Lucky Potions) don't lower the rate."""
-    # ponytail: a sell and buy in one read gap cancel out; read more often if needed
+    # a sell and a buy in one gap cancel out; read more often if needed
 
     def __init__(self, now):
         self.start, self.counts = now, collections.Counter()
@@ -230,7 +230,7 @@ def layout(d):
                                                    ('Daily rewards', 'Daily rewards claimed'),
                                                    ('Reconnects', 'Reconnects'), ('Runs', 'Runs'))]
     sections = [('Fishing', shown(fishing), False),
-                ('Merchants and bosses', shown(_rows(c, 'Seen: ', MERCHANTS)), False),
+                ('Merchants', shown(_rows(c, 'Seen: ', MERCHANTS)), False),
                 ('Biomes', shown([r for r in _rows(c, 'Biome: ', BIOMES) if r[0] in KNOWN or not KNOWN]), True),
                 ('Items used', shown(items), False),
                 ('Potions used', shown(_rows(c, 'Potion: ')), False),
@@ -277,7 +277,7 @@ def demo():
     got = {title: rows for title, rows, _ in sections}
     assert ('Fish points gained', '1,000') in got['Fishing'] and ('Sells', '0') in got['Fishing'], got['Fishing']
     assert got['Items used'][:2] == [('Biome Randomizer', '0'), ('Strange Controller', '0')], got['Items used']
-    assert got['Merchants and bosses'][-1] == ('Sinister P.', '0') and got['Potions used'] == [('None', '')]
+    assert got['Merchants'][-1] == ('Rin', '0') and got['Potions used'] == [('None', '')]
     assert total(recs, *span('All time', now))['c']['Fish caught'] == 120
     assert 'fish_caught=3' in line(s.summary(1900.0))
     old = [{'t': 5, 's': 60, 'c': {'Fish caught': 1}, 'run': 1}, {'t': 9, 's': 60, 'c': {'Fish caught': 2}, 'run': 7},

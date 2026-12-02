@@ -1,8 +1,8 @@
-"""Profiles: named copies of the settings, saved in config.json under 'profiles'."""
+"""Profiles: named copies of the settings (Idle, Fishing, Eden...), saved to config."""
 from webui import settings
 from webui.settings import mod
 
-# your links, ids and PC stay the same in every profile
+# your links, ids and PC stay the same whatever profile you run
 KEEP = ('webhook_url', 'private_server', 'eden_ping', 'pc_speed')
 MAX_NAME, MAX_PROFILES = 30, 30
 
@@ -37,11 +37,12 @@ def save(app, args):
     return names(app, args)
 
 
-# built-in profiles change only these switches
+# built-in: only these switches change, the rest stay as they are
 PRESETS = {
-    # Idle clicks nothing in the game
+    # Idle runs in the background: nothing clicks in the game
     'Idle': {'anti_afk': True, 'auto_reconnect': True, 'merchant_on': True, 'collect_on': False, 'auto_items': False,
-             'fish_on': False, 'eden_on': False},
+             'fish_on': False, 'eden_on': False, 'quest_on': False, 'craft_on': False, 'memory_on': False,
+             'chalice_on': False, 'selector_on': False, 'pop_on': False, 'equip_on': False},
     'Fishing': {'anti_afk': True, 'auto_reconnect': True, 'merchant_on': True, 'fish_on': True, 'eden_on': False},
     'Eden': {'anti_afk': True, 'auto_reconnect': True, 'merchant_on': True, 'eden_on': True, 'fish_on': False},
 }
@@ -65,13 +66,13 @@ def _apply(app, got):
     if app.running:
         raise ValueError('stop the macro first')
     skipped = []
-    # turn off first: Fishing and Eden can't both be on
+    # offs first: Fishing and Eden (and the two crafters) can't both be on, so turning one on waits for the other to go off
     for k, v in sorted(got.items(), key=lambda kv: kv[1] is True):
         if k in settings.SETTINGS and _mine(k):
             try:
                 settings.put(app, k, v)
             except (ValueError, TypeError):
-                skipped.append(k)  # choices changed since it was saved
+                skipped.append(k)       # its choices changed since it was saved
     app._autosave_later()
     return {'skipped': skipped}
 

@@ -1,4 +1,4 @@
-"""Merchant detection: watch the Roblox cache for a merchant's animation being used."""
+"""Merchant detection: watch Roblox's local cache for a merchant's animation being used."""
 import glob
 import os
 import re
@@ -8,34 +8,16 @@ import threading
 import time
 from urllib.request import pathname2url
 
-NAMES = ('Mari', 'Jester', 'Rin', 'Boss', 'Sinister P.')
+NAMES = ('Mari', 'Jester', 'Rin')
 _ADDRESS = re.compile(rb'/(?:v\d+/)?sc\d+/([0-9a-f]{32})')
-# known cache keys per merchant
+# learned addresses and cache keys per merchant
 ADDRESSES = {'Mari': {'e19e08c3454fe2d8fac8d447434a7c16'},
              'Jester': {'7a41a0002e8294562cd0ac3048386152'},
-             'Rin': {'6a3e15a8e4d909486bc445bdb8fe4996'},
-             'Boss': {'16daaac736fd49a9bb3782f99f0b29d2', 'b602b26ec2d128fc9e9c869ad18c8cc2'},
-             'Sinister P.': {'2c71e2ca0bf1100136e35e13d0be62cb', '5b548b0e49c00ea267211f5d68edd81f',
-                             '699d26fb0d2f9bd7ab2a9912522783ce', '8bfaac946e9e2911cb8334b8f1f30237',
-                             'ec371ddec207b782654fc227e53fe48d', 'f4522e8554bb80911e72139810b3abff'}}
+             'Rin': {'6a3e15a8e4d909486bc445bdb8fe4996'}}
 FILES = {'Mari': {'3322c570efc137a477a1e2f04bb39fe7'},
          'Jester': {'1fc3405b9963491cf03fd7b5f89b801b'},
-         'Rin': {'25f70ebc3654f26af69047a7d941c859'},
-         'Boss': {'741269bab3f96bb43876567e4cd50ac1', 'a8e0b2c3883e429349fa4130714abf8c'},
-         'Sinister P.': set()}
-# re-read each visit; watched, never blocked
-SEEN = {'Sinister P.': {'003e72810a4a336b7774ab0c84a5bc9c', '0e7807b206f9174cbf4bc70083a7e0e8',
-                        '1c3c3bf6081122c1971f45b2a73aa94e', '2e3b9f0eff43e0203d951dd5eab74961',
-                        '346a563ea663e021e1c1c0617bb5f561', '374edb9a6a6fee6a8e7435d19dea1551',
-                        '3749a6cc23d9dbe277be5f21e7c15824', '4f2499e606c2466afb8bb79cacd5ac43',
-                        '626719d430e188a612ac393f487b74bf', '778a33e40682e32fcdd411a2958ef011',
-                        '9a3488b631f68f3943f7aa4d26b311b3', 'a1cffcbfeca2acfb371418d165d5fce6',
-                        'a5d0deed171e45b8bf9d2c3797f4eadf', 'b987d24915c31493203d1bee08e4cf50',
-                        'ba4040af31004298ed240749431a22cb', 'bd6592975add4c3356d0e8b5420de950',
-                        'c5ade4486f0b73095ef9a8bce994fed5', 'cce366daa6d33188fc701b2b7d933d97',
-                        'd382b1a5072dfa7834c58007d5e4ad33', 'd7a07b78c33bbaacaedd36bcff62188d',
-                        'df9ebe60c054cd61b8dd9613894751dd', 'e34323777713d3cad46beddc9a16b993',
-                        'ed231d1ae0dd3e8b4192002143c47bb1', 'f6e1a921dd90e644b71a264cb5c2e443'}}
+         'Rin': {'25f70ebc3654f26af69047a7d941c859'}}
+OLD_FILES = {'741269bab3f96bb43876567e4cd50ac1', 'a8e0b2c3883e429349fa4130714abf8c'}   # blocked by older versions: only given back
 
 
 LOCAL = os.environ.get('LOCALAPPDATA') or os.path.expanduser(r'~\AppData\Local')
@@ -49,7 +31,7 @@ def _changed(path):
 
 
 def db_path():
-    """This account's Roblox cache file (normal or Store), the newest if several."""
+    """This account's Roblox cache file (normal or Store version), the newest if there are several."""
     found = [os.path.join(LOCAL, 'Roblox', 'rbx-storage.db')]
     store = os.path.join(glob.escape(os.path.join(LOCAL, 'Packages')), 'ROBLOXCORPORATION.ROBLOX*')
     for sub in (('LocalCache', 'Local', 'Roblox'), ('LocalState',)):
@@ -76,18 +58,18 @@ def unreadable(path):
 
 
 def _open(path):
-    """Read-only, so it can't write or create a db."""
+    """Read-only: it can never write or create anything."""
     return sqlite3.connect('file:%s?mode=ro' % pathname2url(path), uri=True, timeout=2)
 
 
 def touched(since_ms, path=None):
-    """[(address, atime ms)] of assets used after since_ms."""
+    """[(address, atime ms)] of asset rows used after since_ms."""
     path = path or db_path()
     if not path or not os.path.exists(path):
         return []
     con = _open(path)
     try:
-        # uses the atime index
+        # the category part keeps this query fast
         rows = con.execute('SELECT content, atime FROM files WHERE +category = 11 AND atime > ?', (int(since_ms),))
         out = []
         for content, atime in rows:
@@ -135,12 +117,12 @@ def xxh32(data, seed=0x00C4E564):
 
 
 def record(body):
-    """A cache record as Roblox writes it."""
+    """A cache record in the same format Roblox writes."""
     return (b'RBXH' + struct.pack('<II', 2, 0) + b'\x00'
             + struct.pack('<6I', 200, 0, 0, len(body), xxh32(body) if body else 0, 0) + body)
 
 
-# valid but not an animation: fails to load
+# a valid file that is not an animation, so it fails to load
 BLOCKED = record(b'MMacro: this merchant animation is blocked so every visit is seen\n')
 
 
@@ -163,7 +145,7 @@ def reads(keys, path):
 
 
 def block(keys, path):
-    """Swap these files for the block record. Returns {key: last read ms, or None}."""
+    """Swap these files for the block record. Returns {key: last real read in ms, or None if it wasn't cached}."""
     if not keys or not path or not os.path.exists(path):
         return {}
     now_read = reads(keys, path)
@@ -175,7 +157,7 @@ def block(keys, path):
     try:
         for key in todo:
             k = bytes.fromhex(key)
-            # keep atime: a later stamp means a real read
+            # keep the old time: a newer time means Roblox read it
             if con.execute('UPDATE files SET content = ?, size = ? WHERE id = ? AND category = 10',
                            (BLOCKED, len(BLOCKED), k)).rowcount:
                 wrote[key] = now_read[key][0] if key in now_read else None
@@ -212,13 +194,13 @@ def unblock(keys, path):
 
 
 class Tracker:
-    """Watches the cache for merchants that just came."""
+    """Watches for merchants that just arrived."""
 
     def __init__(self, path=None, now_ms=None):
         self.path = path
         self.found, self.found_at = None, 0.0
         self.since = int(time.time() * 1000) if now_ms is None else now_ms
-        self.file_read = {}                 # blocked key -> last read time
+        self.file_read = {}                 # blocked key -> when Roblox last read it
         self.ours = set()
         self.lock = threading.Lock()
 
@@ -230,7 +212,7 @@ class Tracker:
         return self.found
 
     def forget(self, keys):
-        """Just written, so their next stamp is a baseline, not a visit."""
+        """Just rewritten: the next stamp is a baseline, not a visit."""
         with self.lock:
             for k in keys:
                 self.file_read.pop(k, None)
@@ -240,7 +222,7 @@ class Tracker:
         path = self.cache()
         rows = touched(self.since, path) if path else []
         known = ADDRESSES if known is None else known
-        files = {n: FILES.get(n, set()) | SEEN.get(n, set()) for n in NAMES} if files is None else files
+        files = {n: FILES.get(n, set()) for n in NAMES} if files is None else files
         read = reads({k for ks in files.values() for k in ks}, path) if path else {}
         came = set()
         with self.lock:
@@ -282,7 +264,7 @@ if __name__ == '__main__':
     assert Tracker(db, now_ms=500).poll({'P': {image}}, {}) == ['P']     # any kind of asset counts
     con.close()
 
-    # block: replace and add
+    # block: replace existing, add missing, see every visit
     con = sqlite3.connect(db)
     k1, k2 = '3322c570efc137a477a1e2f04bb39fe7', '25f70ebc3654f26af69047a7d941c859'
     con.execute('INSERT INTO files (id, content, size, atime, category) VALUES (?, NULL, 35829, 1000, 10)',
@@ -299,7 +281,7 @@ if __name__ == '__main__':
     assert con.execute('SELECT atime, size FROM files WHERE id = ?', (bytes.fromhex(k1),)).fetchone() == (1000, len(BLOCKED))
     t.forget([k1, k2])
     assert t.poll({}, files) == []                                  # blocking isn't a visit
-    for visit in range(3):                                          # every visit
+    for visit in range(3):                                          # every visit, not only the first
         con.execute('UPDATE files SET atime = atime + 5000 WHERE id = ?', (bytes.fromhex(k1),))
         con.commit()
         assert t.poll({}, files) == ['Mari'], visit

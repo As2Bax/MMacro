@@ -91,7 +91,7 @@ function draw(v = lists()) {
 export default {
   render(root) {
     root.classList.add('cols', 'shop');
-    META.settings.collect_merchants?.choices.sort();   // tk builds them backwards; it shows Jester, Mari, Rin
+    META.settings.collect_merchants?.choices.sort();   // sorted so it shows Jester, Mari, Rin
 
     el.add = h('input', { class: 'in', placeholder: 'Item name', 'aria-label': 'Item name', spellcheck: 'false', autocomplete: 'off' });
     el.add.addEventListener('keydown', e => e.key === 'Enter' && add(el.add.value));
@@ -102,7 +102,7 @@ export default {
     el.count = h('span', { class: 'meta' }, el.num, ' chosen');
 
     const merchants = card({ title: 'Merchants', cls: 'shop-mc' },
-      toggle('merchant_on', 'Merchant detection', 'Tells you when a merchant or the boss shows up'),
+      toggle('merchant_on', 'Merchant detection', 'Tells you when a merchant shows up'),
       row('Auto merchant collection', 'Teleports to merchants and buys the items below',
         sub(h('span', { text: 'Teleport to' }), chips('collect_merchants', { label: 'Teleport to' })),
         switchEl('collect_on', 'Auto merchant collection')),
@@ -115,7 +115,7 @@ export default {
         el.list));
 
     const eden = switchEl('eden_on', 'Eden detector');
-    eden.addEventListener('change', e => {      // capture runs first: never ask the app, which would pop its own box
+    eden.addEventListener('change', e => {      // capture runs first, so the app is never asked, or it would pop its own box
       if (!eden.checked || !S.settings.fish_on) return;
       e.stopImmediatePropagation();
       eden.checked = false;

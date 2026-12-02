@@ -25,7 +25,7 @@ from mousekey import MouseKey
 from PIL import Image, ImageGrab
 from pynput.keyboard import Controller as KeyboardController, Key, KeyCode
 
-ABORT = False            # set by Stop
+ABORT = False            # set when Stop is pressed
 
 # ================================================================ settings
 APP_DIR = os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"), "MMacro")
@@ -44,8 +44,8 @@ DEFAULTS = {
     "eden_on": False,
     "eden_ping": "",          # Discord id to ping
     "eden_record": False,     # record 60 s when Eden shows
-    "eden_path": True,        # walk to Eden, sign contract
-    "merchant_on": False,     # via Roblox's cache
+    "eden_path": True,        # walk to Eden and sign the contract
+    "merchant_on": False,     # detect the merchant
     "collect_on": False,
     "collect_merchants": ["Jester", "Mari", "Rin"],
     "buy_items": {},
@@ -169,9 +169,9 @@ def time_from_line(line):
     return stamp.replace(tzinfo=datetime.timezone.utc).timestamp()
 
 
-TRAY_MARK = b"AppState/TrayMode"    # tray icon's own player log
-GAME_MARK = b"! Joining game"       # tray games keep using it
-_tray = {}                          # path -> False (game log) or bytes read
+TRAY_MARK = b"AppState/TrayMode"    # log written by the tray icon
+GAME_MARK = b"! Joining game"       # tray games write it too
+_tray = {}                          # path -> False (a game log) or how far it was read
 
 
 def tray_log(path):
@@ -230,7 +230,7 @@ def player_logs(log_dir=LOG_DIR):
     found, alts = [], _alts('log')
     for d in log_dirs(log_dir):
         try:
-            # skip the crash handler's log
+            # skip the crash log
             with os.scandir(d) as entries:
                 found += [(e.stat().st_mtime, e.path) for e in entries
                           if e.name.endswith(".log") and "_Player_" in e.name and "CrashHandler" not in e.name]
@@ -244,10 +244,10 @@ def newest_log(log_dir=LOG_DIR):
     return names[0] if names else None
 
 
-STUB_QUIET_S = 10        # quiet this long = dead launch stub
+STUB_QUIET_S = 10        # quiet this long = launcher stopped
 
 
-_joined = {}             # path -> True or bytes read
+_joined = {}             # path -> True or how far it was read
 
 
 def joined_log(path):
@@ -297,7 +297,7 @@ def follow(stop, log_dir=LOG_DIR, poll=1.0):
                         path, handle = latest, new
                         if path in sizes:               # seen: resume
                             handle.seek(min(sizes[path], _stat(path, "st_size")))
-                        else:                           # new: read all (merchant on join)
+                        else:                           # new: read all (a merchant can show on join)
                             handle.seek(0, os.SEEK_END if _stat(path, "st_ctime") < began else os.SEEK_SET)
                 sizes = {n: _stat(n, "st_size") for n in logs}
             line = None
@@ -352,7 +352,7 @@ class IN(ctypes.Structure):
 
 u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.c_void_p]
 u32.GetWindowThreadProcessId.restype = wintypes.DWORD
-u32.GetForegroundWindow.restype = wintypes.HWND     # match mousekey's handles
+u32.GetForegroundWindow.restype = wintypes.HWND     # same handles as the window search
 u32.GetKeyboardLayout.argtypes = [wintypes.DWORD]
 u32.GetKeyboardLayout.restype = wintypes.HKL
 u32.MapVirtualKeyExW.argtypes = [wintypes.UINT, wintypes.UINT, wintypes.HKL]
@@ -431,7 +431,7 @@ def wait_for_front(grace=3.0, take=True):
         time.sleep(0.05)
 
 
-INPUT_LOCK = threading.RLock()     # keeps the clip key combo whole
+INPUT_LOCK = threading.RLock()     # keeps the clip key presses together
 
 
 def _send(vk, flags, sc=None):
@@ -459,11 +459,11 @@ def up(key):
 
 
 STUCK_VK = (0x5B, 0x5C, 0x12, 0xA4, 0xA5, 0x79, 0x09, 0x25, 0x26, 0x27, 0x28, 0xA0, 0xA1, 0xA2, 0xA3)
-# never sent, lifted if stuck (stuck Win opens Start)
+# never sent; lifted if stuck (a stuck Win key opens Start)
 
 
 WIN_VKS = (0x5B, 0x5C)
-MASK_VK = 0xE8              # dead key before Win up keeps Start shut
+MASK_VK = 0xE8              # harmless key sent before Win is released, so Start stays shut
 
 
 def _key(vk, up):
@@ -606,7 +606,7 @@ def button(name, down):
     return _mouse(MOVE_ABS | BTN_DOWN[name], dx=dx, dy=dy)
 
 
-REAL = -4           # per-monitor v2: real pixels
+REAL = -4           # real screen pixels
 
 try:
     for _f in (u32.SetThreadDpiAwarenessContext, u32.GetThreadDpiAwarenessContext, u32.GetWindowDpiAwarenessContext):
@@ -615,7 +615,7 @@ try:
     u32.GetWindowDpiAwarenessContext.argtypes = [wintypes.HWND]
     u32.GetAwarenessFromDpiAwarenessContext.argtypes = [ctypes.c_void_p]
     u32.AreDpiAwarenessContextsEqual.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-except AttributeError:      # Windows 10 before 1607
+except AttributeError:      # older Windows 10
     pass
 
 
@@ -708,7 +708,7 @@ def find_roblox_window():
     windows = mkey.get_all_windows()
     big = lambda w: min(w.dim_win) >= 200 or _minimised(w)
     candidates = [w for w in windows if w.pid in pids and w.status == 'visible' and big(w)]
-    if not candidates:     # Store Roblox: match window text
+    if not candidates:     # Store Roblox: match by window title
         candidates = [w for w in windows if w.status == 'visible' and (w.windowtext or '').strip() == 'Roblox' and big(w)
                       and w.pid not in alts]
     if not candidates:
@@ -752,7 +752,7 @@ def foreground_hwnd():
 
 def roblox_in_front():
     w = roblox_window()
-    return bool(w) and foreground_hwnd() == w
+    return bool(w) and foreground_hwnd() == w.hwnd
 
 
 class _LastInput(ctypes.Structure):
@@ -820,7 +820,7 @@ def _window_at(x, y):
     u = ctypes.windll.user32
     u.WindowFromPoint.restype = u.GetAncestor.restype = ctypes.c_void_p
     hit = in_dpi(REAL, u.WindowFromPoint, wintypes.POINT(x, y))
-    return (u.GetAncestor(ctypes.c_void_p(hit), 2) or 0) if hit else 0     # GA_ROOT
+    return (u.GetAncestor(ctypes.c_void_p(hit), 2) or 0) if hit else 0     # top-level window
 
 
 def click_to_front():
@@ -1109,7 +1109,7 @@ def close_inventory(park=True):
     if take_foreground() is None:
         return False
     import points
-    at = points.centre('inventoryInvClose') if inventory_open() else None      # Aura Storage's X is under it too
+    at = points.centre('inventoryInvClose') if inventory_open() else None      # Aura Storage's X is in the same spot
     if at is not None:
         print('inventory_close')
         for _ in range(3):
@@ -1120,31 +1120,31 @@ def close_inventory(park=True):
         else:
             print('WARN inventory_close_failed tries=3')
     if park:
-        rest()                                  # a toggle-shut leaves it on the side button
+        rest()                                  # move the pointer off the side button
     return at is not None
 
 
 # ================================================================ staying connected
 QUIET_S = 240.0          # no log line this long: frozen
 JOIN_S = 150.0
-JOIN_SLOW_S = 300.0      # some clients take minutes to join
+JOIN_SLOW_S = 300.0      # some PCs take minutes to join
 START_S = 60.0           # no Roblox this long: retry
 READY_S = 90.0
-LOAD_S = 300.0          # from launch: slow PCs show Play 2-3 min after the join
+LOAD_S = 300.0          # from launch: slow PCs show Play 2-3 min after joining
 JOIN_SETTLE_S = 8.0
 PLAY_POINT = (("play", "Play button on the title screen"),)
-# built-in spots; a calibrated one wins
+# built-in spots; a spot you set yourself wins
 BUILT_IN = {'play': 'loadingPlayButton', 'collection': 'mainInterfaceCollection',
             'exit_collection': 'collectionLeftExitButton', 'inventory': 'mainInterfaceInventory',
             'items': 'inventoryItemsTab', 'search': 'inventorySearchContent', 'slot1': 'inventoryInvItem[1,1]',
             'slot2': 'inventoryInvItem[1,2]', 'use': 'inventoryUseButton', 'aura_storage': 'mainInterfaceAuraStorage'}
 PLAY_PRESSES = 2
 PLAY_SETTLE_S = 5.0
-PLAY_AFTER_S = 45.0     # after opening the server
+PLAY_AFTER_S = 45.0     # after joining the server
 CLOSED_SETTLE_S = 2.0
 PLAY_BOX = (0.0, 0.72, 0.4, 1.0)     # bottom left
 PLAY_RGB = (0x7e, 0xff, 0x91)
-PLAY_TOL = 30                        # red/blue drift
+PLAY_TOL = 30                        # allowed colour drift
 LOST = ('Lost connection with reason', 'Client has been disconnected with reason',
         'Disconnection Notification', 'ID_CONNECTION_LOST', 'leaveUGCGameInternal')
 JOINED = ('Connection accepted from', 'Replicator created for player')
@@ -1199,7 +1199,7 @@ class Watch:
         self.in_menu = False                  # title screen
         self.menu_at = 0.0
         self.fresh = time.monotonic()
-        self.dropped = None                   # sticky until trouble() asks
+        self.dropped = None                   # kept until trouble() checks it
         self._lock = threading.RLock()        # polled from two threads
 
     def poll(self, now=None):
@@ -1235,7 +1235,7 @@ class Watch:
                 for line in lines:
                     if RPC_MARKER in line:
                         aura = aura_from_line(line)
-                        if aura is not None:            # _None_ = nothing equipped
+                        if aura is not None:            # None = nothing equipped
                             self.in_menu = False
                         elif 'In Main Menu' in line:
                             self.in_menu = True
@@ -1349,7 +1349,7 @@ def find_play():
     return int(x), int(y)
 
 
-MENU_S = 90.0            # some clients never log the aura after Play
+MENU_S = 90.0            # some PCs never show the aura after Play
 
 
 def in_game(watch):
@@ -1611,7 +1611,7 @@ def rejoin(link, say=lambda m: None, stop=lambda: False, log_dir=None, browser=F
         if stop():
             return False        # Stop pressed while waiting: leave their Roblox open
     if roblox_running():
-        # a second client won't join beside a stuck one
+        # a second copy won't join beside a stuck one
         say('close_roblox reason="before reopen"')
         if not close_roblox():
             say('ERROR close_roblox_failed wait_s=15')
@@ -1694,10 +1694,10 @@ CLEAR_TAPS = 40          # aura names run to 31 chars
 
 
 NAME_COLOURS = {SC: 'grey', BR: 'grey', 'merchant teleporter': 'gold', 'portable crack': 'gold'}
-NAME_LOOKS = {'grey': ('grey', 'white'), 'gold': ('gold',)}     # gold = One-time BR, never a BR
-GOLD = (30, 60)          # hue; Teleporter and Crack read 44-46
-NAME_INK = 0.02          # share of read area
-NAME_W, NAME_H = 0.36, 0.2   # half size, share of slot pitch
+NAME_LOOKS = {'grey': ('grey', 'white'), 'gold': ('gold',)}     # gold = One-time BR, never a normal BR
+GOLD = (30, 60)          # hue; Teleporter and Crack are 44-46
+NAME_INK = 0.02          # share of the area
+NAME_W, NAME_H = 0.36, 0.2   # half size, as a share of the slot size
 
 
 INTERRUPT = None         # a merchant or pop stops a turn
@@ -1760,7 +1760,7 @@ for _f, _a, _r in ((u32.GetClipboardData, [wintypes.UINT], ctypes.c_void_p),
                    (k32.GlobalUnlock, [ctypes.c_void_p], wintypes.BOOL),
                    (k32.GlobalSize, [ctypes.c_void_p], ctypes.c_size_t)):
     _f.argtypes, _f.restype = _a, _r
-CLIP_HANDLES = {2, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E} | set(range(0x300, 0x400))   # GDI handles: skipped
+CLIP_HANDLES = {2, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E} | set(range(0x300, 0x400))   # skipped: not data
 CLIP_PRIVATE = u32.RegisterClipboardFormatW('ExcludeClipboardContentFromMonitorProcessing')  # kept out of Win+V
 
 
@@ -1884,13 +1884,13 @@ def paste_term(term, clear=True):
             tap('v', hold=0.01, gap=0.01)
         finally:
             up('ctrl')
-        held(PASTE_READ_S)                      # a lagging game takes Ctrl+V late, then pastes whatever is there
+        held(PASTE_READ_S)                      # a slow game may paste late, so wait
     finally:
         _clip_try(_clip_set, saved)
 
 
 PASTE_READ_S = 0.5
-CLIP_WAIT_S = 1.0        # a busy or hung program that owns the clipboard can block it for minutes
+CLIP_WAIT_S = 1.0        # a busy program can hold the clipboard for minutes
 
 
 def _clip_try(fn, *a):
@@ -1947,7 +1947,7 @@ def daily_state(rgb=None):
     if rgb is None or rgb.size == 0:
         return None
     r, g, b = (rgb[..., i].astype(int) for i in range(3))
-    if (rgb.max(axis=2) < 45).mean() < 0.5:     # Claim's dark cover leaves ~7% visible
+    if (rgb.max(axis=2) < 45).mean() < 0.5:     # the dark cover over Claim leaves ~7% visible
         return None
     greenish = (g - r > 40) & (g - b > 30) & (b >= r - 5)      # grass has less blue than red
     if (greenish & (g > 200)).mean() > 0.03:
@@ -2083,7 +2083,7 @@ def _fit(hwnd, say):
             'for a normal window and MMacro sizes it to 1080p%s' % (cw, ch, stretched))
         return False
     if u32.IsZoomed(wintypes.HWND(hwnd)):
-        u32.ShowWindowAsync(wintypes.HWND(hwnd), 9)     # SW_RESTORE: maximised can't be sized
+        u32.ShowWindowAsync(wintypes.HWND(hwnd), 9)     # restore it: a maximised window can't be resized
         time.sleep(0.6)
     (cw, ch), (ww, wh) = _rects(hwnd)
     info = _MONITORINFO(cbSize=ctypes.sizeof(_MONITORINFO))
@@ -2195,7 +2195,7 @@ def collection_open():
     return int((line.mean(axis=1) >= 0.8).sum()) >= 3
 
 
-after_align = None       # once after next camera squaring (daily rewards)
+after_align = None       # runs once after the next camera reset (daily rewards)
 align_fails = 0
 
 
@@ -2220,7 +2220,7 @@ def align_camera(stop=lambda: False):
     for go in range(3):
         if stop() or not collection_open():
             break
-        # below 1440p chat covers Exit; hide it (last go shows it again)
+        # on small windows chat covers Exit; hide it (the last try shows it again)
         print('WARN collection_still_open attempt=%d/3 chat=%s' % (go + 1, 'true' if go else 'false'))
         if go:
             press_chat()
@@ -2228,7 +2228,7 @@ def align_camera(stop=lambda: False):
     else:
         if collection_open():
             print('ERROR collection_close_failed tries=3')
-            align_fails += 1                    # else it retries for ever
+            align_fails += 1                    # or it keeps retrying
             return False
     align_fails = 0
     if after_align and not stop():
@@ -2411,7 +2411,7 @@ def use_lit_after(want, wait_s=2.0):
 
 def picked(click_slot, say, settle=0.25):
     """Pick a slot so Use is live, never leaving an older pick for Use to spend. False if it won't take."""
-    old = use_lit()                             # old pick (lost Items click): Use would spend it
+    old = use_lit()                             # an old pick (from a lost Items click) would be used
     for _ in range(2 if old else 0):
         press_point('items', settle=0.3)
         if use_lit_after(False):
@@ -2742,7 +2742,7 @@ def has_box(centre, rgb, pitch):
     return sum(c.mean() >= 0.04 for c in corners) >= 3
 
 
-# ================================================================ self check (python game.py)
+# ================================================================ checks
 def _sent(fn):
     """Every mouse event the call makes, as (flags, dx, dy, data)."""
     out, real = [], u32.SendInput

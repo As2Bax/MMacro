@@ -1,4 +1,6 @@
-"""Every saved setting the web page can read or change."""
+"""Every saved setting the web page may read or change. Values go through the same controls as a click,
+so the checks and autosave run exactly as they would on a click.
+Everything here runs on the main UI thread."""
 import re
 import sys
 
@@ -6,7 +8,7 @@ CTRL = re.compile(r'[\x00-\x1f\x7f]')
 
 
 def mod(app):
-    """The module App came from (app, or __main__ when run as a script). Never import it twice."""
+    """The module the app came from (app, or __main__ when run as a script). Never import it a second time."""
     return sys.modules[type(app).__module__]
 
 
@@ -46,7 +48,7 @@ def _names(v, allowed):
     return v
 
 
-# ------------------------------------------------------------------ row lists
+# ------------------------------------------------------------------ lists shown as rows on the page
 def _craft_get(app):
     return app._craft_picked()
 
@@ -56,7 +58,7 @@ def _craft_set(app, v):
     _names(v, set(mod(app).crafter.CRAFTABLE) | set(have))
     if have == v:
         return
-    for n in have:                      # turns go in list order, so rebuild it
+    for n in have:                      # order matters, so rebuild the list
         app._craft_set(n, False)
     for n in v:
         app._craft_set(n, True)
@@ -72,7 +74,7 @@ def _pop_get(app):
 
 
 def _entry_var(row):
-    """The StringVar name of a row's amount box."""
+    """The name of the amount box's variable inside a row."""
     for w in row.winfo_children():
         if w.winfo_class() == 'Entry':
             return str(w.cget('textvariable'))
@@ -107,7 +109,7 @@ def _pop_set(app, v):
             if app.pop_sets[b][n] != str(a):
                 name = _entry_var(app.pop_frames[b][1][n])
                 if name:
-                    app.root.setvar(name, str(a))       # its trace saves it, as typing would
+                    app.root.setvar(name, str(a))       # saves it, as typing would
                 else:
                     app.pop_sets[b][n] = str(a)
                     app._autosave_later()
@@ -148,12 +150,12 @@ def _buy_set(app, v):
 
 
 def _clip_keys(app, v):
-    mod(app).clipper.parse_keys(v)                  # ValueError if not a key combo
+    mod(app).clipper.parse_keys(v)                  # ValueError if it isn't a key combo
 
 
 # ------------------------------------------------------------------ the registry
-# kind: bool | int (StringVar holding a whole number) | float | text | choice | multi (dict of BooleanVars) | list
-# Saved key -> how to reach it.
+# kind: bool, int (whole number), float, text, choice, multi (checkboxes) or list
+# Saved key -> how to reach it. pc_speed is the speed slider's multiplier (0.4x to 4.0x).
 SETTINGS = {
     # macro and core
     'anti_afk': dict(kind='bool'),
@@ -219,7 +221,7 @@ SETTINGS = {
 }
 
 
-SECRET = ('webhook_url',)       # never in /api/state; the page asks for it with discord.reveal
+SECRET = ('webhook_url',)       # never sent in the state; the page asks for it separately
 
 
 def _var(app, key):
@@ -228,6 +230,8 @@ def _var(app, key):
 
 def get(app, key):
     s = SETTINGS[key]
+    if s.get('store') == 'cfg':
+        return mod(app).game.load_settings().get(key, s.get('default'))
     if s['kind'] == 'list':
         return s['get'](app)
     var = _var(app, key)
@@ -241,11 +245,13 @@ def get(app, key):
 
 
 def put(app, key, v):
-    """Check v (ValueError says why), then set it like the tk widget does."""
+    """Check `v` (ValueError says why) and set it the way the control would."""
     if key not in SETTINGS:
         raise ValueError('unknown setting')
     s = SETTINGS[key]
     kind = s['kind']
+    if s.get('store') == 'cfg':
+        return _put_cfg(app, key, s, v)
     if kind == 'list':
         s['set'](app, v)
         return get(app, key)
@@ -277,8 +283,34 @@ def put(app, key, v):
     return get(app, key)
 
 
+def _put_cfg(app, key, s, v):
+    """A setting kept only in config.json (the accounts pages): checked, saved, read back."""
+    kind = s['kind']
+    if kind == 'bool':
+        if not isinstance(v, bool):
+            raise ValueError('needs true or false')
+    elif kind in ('int', 'float'):
+        _num(v, s['lo'], s['hi'])
+        v = int(v) if kind == 'int' else float(v)
+    elif kind == 'text':
+        _text(v, s)
+    elif kind == 'choice':
+        if v not in [c for c, _ in s['choices'](app)]:
+            raise ValueError('not one of the choices')
+    elif kind == 'multi':
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+            raise ValueError('needs a list')
+    elif kind == 'json':
+        if s.get('check'):
+            s['check'](app, v)
+    mod(app).game.save_settings({key: v})
+    if s.get('after'):
+        s['after'](app)
+    return v
+
+
 def meta(app):
-    """Kinds, limits and choices (as [value, label]) for the page to draw."""
+    """What a page needs to draw each control: kind, limits, choices as [value, label]."""
     out = {}
     for key, s in SETTINGS.items():
         m = {'kind': s['kind']}
@@ -294,9 +326,10 @@ def meta(app):
 
 
 def _merge_extras():
-    """webui/settings_<page>.py may add keys: EXTRA = {key: spec}, same spec format as SETTINGS."""
+    """Pages can add settings: EXTRA = {key: spec}, same format as SETTINGS."""
     import importlib
-    for page in ('macro', 'accounts', 'fishing', 'items', 'merchant', 'discord', 'biomes', 'credits', 'dashboard'):
+    for page in ('macro', 'accounts', 'fishing', 'items', 'merchant', 'discord', 'biomes', 'credits', 'dashboard',
+                 'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol', 'multi_actions', 'multi_web'):
         name = 'webui.settings_' + page
         try:
             extra = importlib.import_module(name).EXTRA

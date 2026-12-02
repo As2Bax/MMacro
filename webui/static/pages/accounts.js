@@ -1,10 +1,19 @@
-// Accounts (multi-account mode): the tk Accounts page. The shell shows it only while multi_on.
+// Accounts page, shown only when multi-account mode is on.
 import { h, card, row, toggle, number, button, buttons, dot, swap, enterList, enter, animateNumber, modal, api, toast, S, META } from '../app.js';
 import { ask, below, cap } from './macro.js';
+import p_launch from './accounts_launch.js';
+import p_admin from './accounts_admin.js';
+import p_windows from './accounts_windows.js';
+import p_cpu from './accounts_cpu.js';
+import p_hooks from './accounts_hooks.js';
+import p_sol from './accounts_sol.js';
+import p_actions from './accounts_actions.js';
+import p_web from './accounts_web.js';
+const PARTS = [p_launch, p_admin, p_windows, p_cpu, p_hooks, p_sol, p_actions, p_web];     // one part per feature
 
 let el = {};
 
-function seg(key, label) {          // one of a choice setting, thumb slides to the picked one
+function seg(key, label) {          // one choice setting, the thumb slides to the picked one
   const choices = META.settings[key]?.choices || [];
   const thumb = h('span', { class: 'sg-thumb', 'aria-hidden': 'true' });
   const btns = choices.map(([v, l]) => h('button', { class: 'sg-b', type: 'button', 'data-v': v, 'aria-pressed': 'false', text: l }));
@@ -42,7 +51,7 @@ function addForm() {
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const value = input.value;
-    input.value = '';               // as the tk box: cleared the moment it is sent
+    input.value = '';               // cleared as soon as it is sent
     if (!value.trim()) { said.textContent = 'Paste the cookie first'; input.focus(); return; }
     said.textContent = '';
     go.disabled = true;
@@ -64,7 +73,7 @@ function addForm() {
   return form;
 }
 
-const uptime = s => s >= 3600 ? `${s / 3600 | 0}h ${String((s / 60 | 0) % 60).padStart(2, '0')}m` : `${s / 60 | 0}m`;   // per minute: one cross-fade a minute
+const uptime = s => s >= 3600 ? `${s / 3600 | 0}h ${String((s / 60 | 0) % 60).padStart(2, '0')}m` : `${s / 60 | 0}m`;   // updates once a minute
 
 function altRow(a) {
   const sw = h('input', { class: 'sw', type: 'checkbox', 'aria-label': 'Use ' + a.name });
@@ -80,9 +89,9 @@ function altRow(a) {
       await api.do('remove_alt', { user_id: a.id });
   });
   const up = button('Up', async () => {
-    if (await api.do('alt_up', { user_id: a.id })) setTimeout(() => enter(r, 4), 200);    // lands after the next poll moves it
+    if (await api.do('alt_up', { user_id: a.id })) setTimeout(() => enter(r, 4), 200);    // shows after the next refresh moves it
   }, { title: 'Start this alt earlier' });
-  const server = button('Server', async () => {      // the saved link never comes back to the page
+  const server = button('Server', async () => {      // the saved link is never sent back to the page
     const link = await modal({ title: `${a.name}'s server`, field: { value: '' }, safe: null,
       text: 'Paste a private server link for this alt only. Leave it empty to use your main server.',
       buttons: [['Cancel', null], ['Save', true]] });
@@ -143,10 +152,11 @@ export default {
       row('Merchant fix', 'Every merchant visit shows in every account. For Roblox opened after this', el.fix),
       el.seen);
 
-    root.append(alts, opts, servers, merchants);
+    root.append(alts, opts, servers, merchants, ...PARTS.flatMap(p => p.build()));
   },
 
   tick(s) {
+    for (const p of PARTS) p.tick(s);
     const L = s.live;
     if (!el.seg._busy) el.seg._show(s.settings.multi_afk_action);
     el.form._done(L.alt_add || {});

@@ -1,4 +1,5 @@
-"""Local HTTP server on 127.0.0.1 that serves the web UI page."""
+"""Local web UI: a small HTTP server on 127.0.0.1 for the page in its own window.
+Every change to settings or the app runs on the main UI thread."""
 import importlib
 import json
 import os
@@ -17,17 +18,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, 'static')
 TYPES = {'.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
          '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json'}
-READY_S = 25            # page must load in time, else the tk window comes back
+READY_S = 25            # the window must load the page this soon, else the main window comes back
 BODY_MAX = 256 << 10
 
 
-# ponytail: fixed list, so a frozen build missing one fails here
-PLUGINS = {'actions': ('core', 'macro', 'items', 'biomes', 'credits', 'discord', 'profiles'),
-           'live': ('core', 'macro', 'fishing', 'items', 'biomes', 'discord')}
+# a fixed list, so a build missing a page fails here instead of opening without it
+PLUGINS = {'actions': ('core', 'macro', 'items', 'biomes', 'credits', 'discord', 'profiles',
+ 'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol', 'multi_actions', 'multi_web'),
+           'live': ('core', 'macro', 'fishing', 'items', 'biomes', 'discord', 'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol', 'multi_actions', 'multi_web')}
 
 
 def _plugins(kind):
-    """webui/<kind>_<page>.py for each page that has one."""
+    """The plugin module for each page that has one."""
     return [importlib.import_module('webui.%s_%s' % (kind, page)) for page in PLUGINS[kind]]
 
 
@@ -39,7 +41,7 @@ LIVES = [m.live for m in _plugins('live')]
 
 
 def on_tk(app, fn, timeout=10.0):
-    """Run fn() on the Tk thread and return its result (or raise what it raised)."""
+    """Run fn() on the main UI thread and return its result (or raise what it raised)."""
     done, box = threading.Event(), {}
 
     def call():
@@ -67,7 +69,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = 'MMacro'
     sys_version = ''
 
-    def log_message(self, *a):          # pythonw has no stderr
+    def log_message(self, *a):          # no console to print to
         pass
 
     def _send(self, code, body, kind='application/json'):
@@ -107,7 +109,7 @@ class Handler(BaseHTTPRequestHandler):
             rel = 'index.html'
         else:
             rel = urllib.parse.unquote(url.path)[1:]
-        if not rel or rel[0] == '/' or '\\' in rel or ':' in rel:     # before any path call: UNC paths reach the network
+        if not rel or rel[0] == '/' or '\\' in rel or ':' in rel:     # checked before any file path is used: a network path would connect out
             return self._send(404, {'error': 'not found'})
         try:
             path = os.path.realpath(os.path.join(STATIC, rel))
@@ -121,7 +123,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, data, TYPES.get(os.path.splitext(path)[1].lower(), 'application/octet-stream'))
 
     def do_POST(self):
-        if not self._allowed() or not self._token_ok(self.headers.get('X-Token')):     # before the body is read
+        if not self._allowed() or not self._token_ok(self.headers.get('X-Token')):     # checked before the body is read
             return self._send(403, {'error': 'forbidden'})
         try:
             n = int(self.headers.get('Content-Length') or 0)
@@ -182,7 +184,7 @@ def serve(app):
 
 
 def window_command(url):
-    """pywebview needs the main thread, so the window runs in its own process."""
+    """The window runs in its own process, since it needs a main thread of its own."""
     if getattr(sys, 'frozen', False):
         return [sys.executable, '--webui-window', url, str(os.getpid())]
     exe = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
@@ -190,7 +192,7 @@ def window_command(url):
 
 
 def launch(app):
-    """Open the web UI in its own window. Falls back to tk if that fails."""
+    """Web UI in its own window, with the main window hidden. Falls back to the main window if the web one can't open."""
     m = settings.mod(app)
     try:
         srv, url = serve(app)
@@ -203,14 +205,14 @@ def launch(app):
         return None
     app.root.withdraw()
     app.webui, srv.proc = srv, proc
-    dialogs.install(app)                # tk boxes would open hidden and hold the app
+    dialogs.install(app)                # dialog boxes would open hidden and hold the app
     m.note('webui', 'webui_started port=%d pid=%d' % (srv.server_port, proc.pid))
     threading.Thread(target=_watch, args=(app, srv, proc, err), daemon=True).start()
     return srv
 
 
 def end_window(proc):
-    """Stop the window process and wait for it to exit."""
+    """Close the window process and wait: it shares our unpack folder, which can't be removed while it runs."""
     if proc.poll() is not None:
         return
     proc.terminate()
@@ -244,7 +246,7 @@ def _watch(app, srv, proc, err):
             return
     code = proc.wait()
     m.note('webui', 'webui_window_closed code=%s detail="%s"' % (code, _tail(err) if code else ''))
-    if app.running:                     # crashed mid-run: stop first, as the tk X would
+    if app.running:                     # closed mid-run: stop first, as the close button would
         app._set(action='stop')
         end = time.monotonic() + 60
         while app.running and time.monotonic() < end:

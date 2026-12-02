@@ -20,15 +20,14 @@ COLOURS = {'Radiant Star Drive': (28, 115, 255), 'Infernal Flame Drive': (255, 5
            'Golden Dune Drive': (255, 188, 134), 'Chilling Frost Drive': (158, 236, 255),
            'Abyss Curse Drive': (88, 155, 255), 'Raging Gale Drive': (138, 255, 189),
            'Angelic Hymn Drive': (255, 206, 128)}
-COLOUR_TOL = 12          # Golden Dune and Angelic Hymn are close
+COLOUR_TOL = 12          # Golden Dune and Angelic Hymn are only 18 apart
 EVERY_S = 60 * 60
-RECHARGE_S = 3600
+RECHARGE_S = 3600        # counts down from an hour
 AREA = (0.27, 0.26, 0.73, 0.74)
 OPEN_S = 3.5             # title types in, Drives one by one
 CONFIRM_S = 1.5          # prompt types in, then Confirm grows in
 APPLY_S = 9.0            # animation, then it closes
 LATE_S = (4.0, 4.0, 4.0)  # lag delays it; a refusal keeps it up
-NEAR_S = 5 * 60          # near done: re-read in case of a misread digit
 SCROLLS = 3              # last Drives sit below the list
 OCR_ROWS = 700
 REACH = 0.025            # max bob + shake, share of screen height
@@ -247,6 +246,11 @@ def cancel():
     aim(int(lx + 0.73 * lw), int(ly + 0.7 * lh))
 
 
+def asking(lines):
+    """Confirm under "Are you sure?", or None. That hides the Drive list: with Drives in view it is a misread."""
+    return None if sum(bool(find(lines, d)) for d in DRIVES.values()) > 1 else find(lines, 'Confirm')
+
+
 def scroll(at, notches):
     game.move_to(*at)
     for _ in range(abs(notches)):
@@ -268,17 +272,17 @@ def use(biome, halt, say):
         state, wait = status(lines)
         if state:
             break
-    for _ in range(2):
-        if state != 'recharging' or wait > NEAR_S:
-            break
-        if not merchant.nap(1.0, halt):
+    waits = [wait] if state == 'recharging' else []
+    while 0 < len(waits) < 3 and not (len(waits) == 2 and abs(waits[0] - waits[1]) <= 72):
+        if not merchant.nap(1.0, halt):               # one misread digit can be off by most of an hour
             shut()
             return 'stopped', None
         again = status(read(drive))
-        if again[0] == 'recharging':
-            state, wait = again[0], max(wait, again[1])
-            if again[1] <= NEAR_S:
-                break
+        if again[0] != 'recharging':
+            break
+        waits.append(again[1])
+    if waits:
+        wait = sorted(waits)[len(waits) // 2]         # middle read; of two that differ, the longer
     if state is None:
         say('WARN selector_window_missing read="%s"' % ' | '.join(t for t, _, _ in lines)[:200])
         return 'no selector', None
@@ -288,7 +292,12 @@ def use(biome, halt, say):
         return state, wait
     colour = COLOURS[drive]
     (lx, ly, lw, lh), _ = list_box()
-    if find(lines, 'Confirm') or not any(find(lines, d) for d in DRIVES.values()):  # old "Are you sure?" hides the Drives
+    if not asking(lines) and not any(find(lines, d) for d in DRIVES.values()):  # opened late: Drives not in yet
+        if not merchant.nap(OPEN_S, halt):
+            shut()
+            return 'stopped', None
+        lines = read(drive)
+    if asking(lines) or not any(find(lines, d) for d in DRIVES.values()):  # old "Are you sure?" hides the Drives
         say('WARN selector_confirm_pending action=cancel')
         cancel()
         if not merchant.nap(CONFIRM_S, halt):
@@ -323,21 +332,27 @@ def use(biome, halt, say):
         shut()
         return 'stopped', None
     left = (lx + lw * 0.15, lx + lw * 0.49)
-    ok = None
-    for _ in range(3):                                      # slower when Roblox lags
+    ok, named = None, []
+    for _ in range(3):                                      # slower when the game lags
         if not merchant.nap(CONFIRM_S, halt):
             shut()
             return 'stopped', None
         lines = read('Confirm', drive)
-        ok = find(lines, 'Confirm')
-        if ok is None and locate(colour, ly + 0.7 * lh, left) is not None:
+        named = [d for d in DRIVES.values() if find(lines, d)]
+        ok = asking(lines)
+        if ok is None and len(named) < 2 and locate(colour, ly + 0.7 * lh, left) is not None:   # Drive rows share it
             ok = ('Confirm', int(lx + lw * 0.32), int(ly + 0.7 * lh))
         if ok is not None:
             break
-    if ok is None:
-        say('WARN selector_confirm_missing drive="%s" action=cancel' % drive)
-        cancel()
-        merchant.nap(CONFIRM_S, halt)
+        again = find(lines, drive)
+        if again and len(named) > 1:                        # still the list: clicked before the Drives took clicks
+            press(again[1], again[2], colour)
+    if ok is None or any(d != drive for d in named):
+        say('WARN selector_confirm_missing drive="%s" read=[%s] action=%s' % (drive, ','.join(named),
+                                                                          'close' if ok is None else 'cancel'))
+        if ok is not None:                                  # "Are you sure?" names another Drive
+            cancel()
+            merchant.nap(CONFIRM_S, halt)
         close(lines)
         return 'refused', None
     press(ok[1], ok[2], colour, left)
@@ -350,6 +365,9 @@ def use(biome, halt, say):
             break
     else:                                               # a rejected use leaves the window up
         say('WARN selector_use_refused drive="%s"' % drive)
+        if asking(lines):                               # Confirm didn't take: answer it, or it is back next time
+            cancel()
+            merchant.nap(CONFIRM_S, halt)
         close(lines)
         return 'refused', None
     say('selector_used biome="%s" drive="%s"' % (biome.title(), drive))

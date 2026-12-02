@@ -55,9 +55,9 @@ def _key(vk, up):
     u32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
 
 
-def poke(hwnd, action='jump', busy=lambda: False):
+def poke(hwnd, action='jump', busy=lambda: False, hold_s=HOLD_S):
     """Front the window, do the action, put focus back. False if skipped."""
-    # ponytail: INPUT_LOCK blocks MMacro keys/clicks while the alt has focus (~1 s); busy() covers held actions
+    # blocks our keys and clicks while the alt has focus (about 1 s)
     with game.INPUT_LOCK:
         if busy() or game._down:
             return False
@@ -68,11 +68,11 @@ def poke(hwnd, action='jump', busy=lambda: False):
             time.sleep(SETTLE_S)
             for i, vk in enumerate(ACTIONS[action]):
                 if i:
-                    time.sleep(HOLD_S)
+                    time.sleep(hold_s)
                 if game.foreground_hwnd() != hwnd:
                     return False
                 _key(vk, False)
-                time.sleep(HOLD_S)
+                time.sleep(hold_s)
                 _key(vk, True)
             time.sleep(SETTLE_S)
             return True
@@ -83,21 +83,69 @@ def poke(hwnd, action='jump', busy=lambda: False):
                 game.force_foreground(old)
 
 
-def anti_afk(pids, halt, say=print, every_s=600, action='jump', busy=None, main=None):
+AFK = {'on': False, 'every': 0, 'since': 0.0, 'n': 0, 'last': {}}     # last: pid -> when it was last kept active
+AFK_LAST = AFK['last']     # the Accounts page shows when each alt was last kept active
+
+
+def afk_opts(pid):
+    """This alt's own Anti-AFK settings from the Accounts page, plus in_menu while it has not joined a server."""
+    try:
+        import multi_accounts
+        uid = multi_accounts.account_of(pid)
+        o = dict((game.load_settings().get('multi_afk_accounts') or {}).get(str(uid)) or {})
+        o['in_menu'] = not (multi_accounts.RUN.get(uid) or {}).get('in', True)
+        return o
+    except Exception:
+        return {}
+
+
+def afk_one(pid, action='jump', busy=lambda: False, opts=None):
+    """One Anti-AFK action in this alt's window with its own settings. None when it is set to do nothing."""
+    o = (opts or afk_opts)(pid)
+    act = o.get('menu') if o.get('in_menu') and o.get('menu') else (o.get('action') or action)
+    if o.get('alternate') and act in ACTIONS:
+        act = list(ACTIONS)[AFK['n'] % len(ACTIONS)]
+    if act not in ACTIONS:                  # 'off' or 'skip'
+        AFK['last'][pid] = time.time()
+        return None
+    hold = min(5.0, max(0.05, float(o.get('hold_ms') or HOLD_S * 1000) / 1000))
+    for hwnd in windows_of(pid)[:1]:
+        if poke(hwnd, act, busy, hold):
+            AFK['last'][pid] = time.time()
+            return True
+    return False
+
+
+def afk_late(pids, now=None):
+    """[(pid, minutes since the last action)] for alts Anti-AFK has not reached in time."""
+    if not AFK['on']:
+        return []
+    now = time.time() if now is None else now
+    late = AFK['every'] * 1.5 + 60
+    return [(p, int((now - AFK['last'].get(p, AFK['since'])) // 60)) for p in _ids(pids)
+            if now - AFK['last'].get(p, AFK['since']) > late]
+
+
+def anti_afk(pids, halt, say=print, every_s=600, action='jump', busy=None, main=None, opts=None):
     """Thread body: every every_s, a short action on each alt window. pids: list or callable."""
     busy = busy or (lambda: False)
-    while not halt.is_set():
-        for pid in alts(pids, main):
-            while busy() and not halt.is_set():
-                halt.wait(0.5)
-            if halt.is_set():
-                return
-            if pid not in alts(pids, main):     # the wait can be long: the pid may be the main's now
-                continue
-            for hwnd in windows_of(pid)[:1]:
-                ok = poke(hwnd, action, busy)
-                say('Anti-AFK: alt %d %s' % (pid, 'kept active' if ok else 'skipped'))
-        halt.wait(every_s)
+    AFK.update(on=True, every=every_s, since=time.time())
+    try:
+        while not halt.is_set():
+            for pid in alts(pids, main):
+                while busy() and not halt.is_set():
+                    halt.wait(0.5)
+                if halt.is_set():
+                    return
+                if pid not in alts(pids, main):     # the wait can last hours: alt gone, its pid maybe the main's now
+                    continue
+                ok = afk_one(pid, action, busy, opts)
+                if ok is not None:
+                    say('Anti-AFK: alt %d %s' % (pid, 'kept active' if ok else 'skipped'))
+            AFK['n'] += 1
+            halt.wait(every_s)
+    finally:
+        AFK['on'] = False
 
 
 def trim(pids, threshold_mb=None):
@@ -124,19 +172,37 @@ def trim(pids, threshold_mb=None):
 
 
 def trim_loop(pids_fn, halt, every_s=15, threshold_mb=1024, say=None):
+    """every_s and threshold_mb give way to the Accounts page settings, read each pass."""
     while not halt.is_set():
-        for pid, a, b in trim(pids_fn(), threshold_mb):
+        cfg = game.load_settings()
+        for pid, a, b in trim(pids_fn(), cfg.get('multi_trim_mb', threshold_mb) or None):
             if say:
                 say('RAM: %d %.0f -> %.0f MB' % (pid, a, b))
-        halt.wait(every_s)
+        halt.wait(max(5, cfg.get('multi_trim_s', every_s)))
+
+
+k32.SetProcessWorkingSetSizeEx.argtypes = [wintypes.HANDLE, ctypes.c_size_t, ctypes.c_size_t, wintypes.DWORD]
+k32.SetProcessWorkingSetSizeEx.restype = wintypes.BOOL
+
+
+def ram_cap(pid, mb):
+    """Hard RAM cap for one process until it closes: past it Windows pages memory out instead of growing."""
+    h = k32.OpenProcess(0x0100 | 0x0400, False, pid)        # SET_QUOTA | QUERY_INFORMATION
+    if not h:
+        return False
+    try:
+        # 0x4|0x2 = hard max on, hard min off
+        return bool(k32.SetProcessWorkingSetSizeEx(h, 16 << 20, int(mb) << 20, 0x4 | 0x2))
+    finally:
+        k32.CloseHandle(h)
 
 
 BELOW_NORMAL = 0x4000
 
 
 def low_cpu(runs):
-    """Alt clients to below-normal CPU priority. runs: [{'pid', 'at'}]; skip a pid whose start time changed,
-    since it may be the main's now."""
+    """Alt clients to below-normal CPU priority, so the main gets the CPU first. runs: [{'pid', 'at'}];
+    a pid whose start time differs is another client now (maybe the main's) and is left alone."""
     done = []
     for r in runs:
         try:
@@ -171,7 +237,7 @@ def tile(pids, size=(800, 600), main=None):
         u32.GetWindowRect(hwnd, ctypes.byref(o))
         u32.GetClientRect(hwnd, ctypes.byref(c))
         dw, dh = (o.right - o.left) - c.right, (o.bottom - o.top) - c.bottom
-        # 0x0414 = NOZORDER|NOACTIVATE|NOSENDCHANGING, ignores Roblox's min size
+        # do not reorder, do not activate, ignore the minimum size
         u32.SetWindowPos(hwnd, 0, x, y, size[0] + dw, size[1] + dh, 0x0414)
     return hwnds
 
@@ -186,26 +252,43 @@ def low_values(text, values=LOW):
     return text
 
 
+def locked(path=SETTINGS):
+    try:
+        return not os.stat(path).st_mode & stat.S_IWRITE
+    except OSError:
+        return False
+
+
+def lock(on, path=SETTINGS):
+    """Read-only, so Roblox can't write its settings back over yours."""
+    os.chmod(path, stat.S_IREAD if on else stat.S_IWRITE | stat.S_IREAD)
+
+
 def low_graphics(on, path=SETTINGS, values=LOW):
-    """Low FPS cap and graphics in Roblox's settings file, backup kept; off restores it.
-    Only Roblox started later is affected; the file is shared by every account on this Windows user."""
+    """Low FPS cap + graphics in Roblox's settings file (backup kept); off puts the backup back.
+    Applies to Roblox started after this; one file for every account on this Windows user. Keeps a lock on."""
     bak = path + '.mmacro.bak'
+    was = locked(path)
     if os.path.exists(path):
-        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
-    if not on:
-        if os.path.exists(bak):
-            os.replace(bak, path)
-            return True
-        return False
-    if not os.path.exists(path):
-        return False
-    if not os.path.exists(bak):
-        shutil.copy2(path, bak)
-    with open(path, encoding='utf-8', newline='') as f:
-        text = f.read()
-    with open(path, 'w', encoding='utf-8', newline='') as f:
-        f.write(low_values(text, values))
-    return True
+        lock(False, path)
+    try:
+        if not on:
+            if os.path.exists(bak):
+                os.replace(bak, path)
+                return True
+            return False
+        if not os.path.exists(path):
+            return False
+        if not os.path.exists(bak):
+            shutil.copy2(path, bak)
+        with open(path, encoding='utf-8', newline='') as f:
+            text = f.read()
+        with open(path, 'w', encoding='utf-8', newline='') as f:
+            f.write(low_values(text, values))
+        return True
+    finally:
+        if was and os.path.exists(path):
+            lock(True, path)
 
 
 WIN = os.getenv('SystemRoot') or r'C:\Windows'
@@ -219,7 +302,7 @@ def _fix_line(line):
 
 
 def merchant_fix_on(path=HOSTS):
-    """True while the hosts block is on, so merchant visits show in every account's log."""
+    """True while Roblox on this PC can't download game files, so a merchant visit shows in every account's log."""
     try:
         with open(path, 'rb') as f:
             return any(_fix_line(line) for line in f)

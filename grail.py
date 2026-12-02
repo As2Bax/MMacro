@@ -1,18 +1,18 @@
-"""Grail of Resonance: walk from spawn, look up, offer."""
+"""Grail of Resonance: a timed walk from spawn (once the camera is lined up), look up, make the offer."""
 import ctypes, time
 import game, fishing, crafter
 
-# walk ends at the Grail's base, so a short or long walk stops in the same spot
-# hop only after the step is walked, so a slow or fast walk can't jump early
-ROUTE = 'h45 4.50 []; h315 3.00 []; h45 0.90 [0.0]; h90 0.38 []; h45 2.61 []; s 0.20 []; h180 0.11 []; s 0.60 []; h45 0.59 [0.05,0.51]; h0 4.2 []; h0 0.30 [0.0]; h270 0.89 [0.69]; h0 2.07 []; h45 0.02 []; h0 0.70 [0.26,0.46,0.55]; h0 0.90 []; h270 1.15 []; h0 1.20 [0.15]; s 0.60 []; h180 0.15 []; s 0.14 [0.12]; h0 0.65 [0.05]; s 0.30 []; h180 0.12 []; s 0.20 []; h0 1.47 [0.05]; s 0.30 []; h180 0.15 []; s 0.20 []; h0 1.61 [0.05]; s 0.82 []; h90 1.32 []; s 0.34 []; h90 0.43 [0.0]; h45 2.00 []; h135 1.31 []; s 0.29 [0.16]; h270 0.25 []; h180 0.31 []; s 0.25 [0.19]; s 0.24 [0.0]; h135 0.20 []; s 0.40 []; s 0.24 [0.0]; h90 0.50 []; s 0.40 []; s 0.11 [0.03]; h180 0.47 []; s 0.61 []; h90 2.80 [0.0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1.0,1.1,1.2,1.3,1.4]; h0 0.35 []; s 0.30 []; h270 0.50 []; h0 0.30 []; s 0.18 [0.0]; h45 0.30 []; s 0.40 []; s 0.20 [0.0]; h45 0.29 []; s 0.41 []; s 0.13 [0.0]; h90 0.60 []; s 0.40 []; s 0.22 [0.0]; h90 0.16 []; h0 0.40 []; s 0.24 []; s 0.19 [0.0,0.08]; h45 0.45 []; s 0.40 []; s 0.18 [0.0]; h0 0.30 []; s 0.40 []; s 0.20 [0.0]; h45 0.25 []; s 0.40 []; h0 0.32 [0.0]; s 0.47 []; h0 0.79 [0.0]; s 0.30 []; h90 0.64 []; s 0.12 []; h270 0.35 []; h180 0.21 []; h180 0.19 []; s 0.60 []; s 0.22 [0.1]; h180 0.15 [0.07]; s 0.38 []; s 0.22 []; h45 0.54 [0.13,0.43,0.51,0.48]; h90 0.34 [0.14]; h90 0.27 []; s 0.02 []; h135 0.21 [0.16,0.19]; h45 0.54 [0.0,0.12]; s 0.92 []; h0 0.87 [0.0,0.1,0.2,0.3,0.4,0.5]; s 0.30 []; h270 1.03 [0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9]; h315 0.62 []; s 0.30 []; h180 0.14 []; h270 0.26 []; h0 0.20 []; s 0.15 []; h270 0.42 []; h0 0.89 []; h90 2.20 []; h0 0.14 []; h90 0.10 []; h90 1.00 [0.0]'
+# ends pressed against the Grail's base, so a short or long walk stops in the same spot
+# walk into the step before the river, then hop, so a slow or fast walk can't jump early
+ROUTE = 'h45 4.50 []; h315 3.00 []; h45 0.90 [0.0]; h90 0.38 []; h45 2.61 []; s 0.20 []; h180 0.11 []; s 0.60 []; h45 0.59 [0.05,0.51]; h0 4.2 []; h0 0.30 [0.0]; h270 0.89 [0.69]; h0 2.07 []; h45 0.02 []; h0 0.70 [0.26,0.46,0.55]; h0 0.90 []; h270 1.15 []; h0 1.20 [0.15]; s 0.60 []; h180 0.15 []; s 0.14 [0.12]; h0 0.65 [0.05]; s 0.30 []; h180 0.12 []; s 0.20 []; h0 1.47 [0.05]; s 0.30 []; h180 0.15 []; s 0.20 []; h0 1.61 [0.05]; s 0.82 []; h90 1.32 []; s 0.34 []; h90 0.43 [0.0]; h45 2.00 []; h135 1.31 []; s 0.29 [0.16]; h270 0.25 []; h180 0.31 []; s 0.25 [0.19]; s 0.24 [0.0]; h135 0.20 []; s 0.40 []; s 0.24 [0.0]; h90 0.50 []; s 0.40 []; s 0.11 [0.03]; h180 0.47 []; s 0.61 []; h90 2.80 [0.0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1.0,1.1,1.2,1.3,1.4]; h0 0.35 []; s 0.30 []; h270 0.50 []; h0 0.30 []; s 0.18 [0.0]; h45 0.30 []; s 0.40 []; s 0.20 [0.0]; h45 0.29 []; s 0.41 []; s 0.13 [0.0]; h90 0.60 []; s 0.40 []; s 0.22 [0.0]; h90 0.16 []; h0 0.40 []; s 0.24 []; s 0.19 [0.0,0.08]; h45 0.45 []; s 0.40 []; s 0.18 [0.0]; h0 0.30 []; s 0.40 []; s 0.20 [0.0]; h45 0.25 []; s 0.40 []; h0 0.32 [0.0]; s 0.47 []; h0 0.79 [0.0]; s 0.30 []; h90 0.64 []; s 0.12 []; h270 0.35 []; h180 0.21 []; h180 0.19 []; s 0.60 []; s 0.22 [0.1]; h180 0.15 [0.07]; s 0.38 []; s 0.22 []; h45 0.54 [0.13,0.43,0.51,0.48]; h90 0.34 [0.14]; h90 0.27 []; s 0.02 []; h135 0.21 [0.16,0.19]; h45 0.54 [0.0,0.12]; s 0.92 []; h0 0.87 [0.0,0.1,0.2,0.3,0.4,0.5]; s 0.30 []; h270 1.03 [0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9]; h315 0.62 []; s 0.30 []; h180 0.14 []; h270 0.26 []; h0 0.20 []; s 0.15 []; h270 0.42 []; h0 0.89 []; h90 2.20 []; h0 0.14 []; h90 0.10 []; h90 0.60 [0.0]'
 
 KEYS = {0: 's', 45: 'sa', 90: 'a', 135: 'wa', 180: 'w', 225: 'wd', 270: 'd', 315: 'sd'}
-FLICK = 0.067       # in-between headings: both neighbour keys, half each
+FLICK = 0.067       # in-between directions: both neighbouring key sets, half the time each
 TAP = 0.05
 
 
 def legs_of(text, k=1.0):
-    """k = time scale; 1.25 when not VIP."""
+    """k = time scale: 1.25 without VIP, which walks slower."""
     out = []
     for leg in text.split(';'):
         leg = leg.strip()
@@ -24,7 +24,7 @@ def legs_of(text, k=1.0):
 
 
 def events(legs):
-    """[(t, 'down'|'up', key)] for the legs; keys that stay held across a joint are not re-pressed."""
+    """[(t, 'down'|'up', key)] for the legs. A key held across a joint is not pressed again."""
     ev, jumps, t = [], [], 0.0
     for h, secs, taps in legs:
         if h is None:
@@ -44,8 +44,8 @@ def events(legs):
         jumps += [[t + d, t + d + TAP] for d in taps]
         t += secs
     ev.append((t, 'set', ''))
-    # taps under 0.25 s apart merge into one press; a short tap can be
-    # missed on a slow PC
+    # taps under 0.25 s apart count as one hold, since a held Space jumps again on each landing, and a short tap
+    # can be missed on a slow PC
     merged, last = [], -1.0
     for s, e in sorted(jumps):
         if merged and s - last < 0.25:
@@ -65,7 +65,7 @@ def events(legs):
     return sorted(out, key=lambda e: (e[0], e[1] == 'down')), t
 
 
-# squashed item name -> biome it can be offered in ('a' reads as 'o')
+# what each Resonance asks for, as the screen read squashes it ('a' reads as 'o') -> its biome
 BIOME_OF = {'windessence': 'windy', 'icicle': 'snowy', 'roinybottle': 'rainy', 'hourgloss': 'sandstorm',
             'eternolflome': 'hell', 'pieceofstor': 'starfall', 'curruptoine': 'corruption', 'feotherviol': 'heaven',
             'null': 'null'}
@@ -80,13 +80,13 @@ def item_for(task):
     return next((item for item in BIOME_OF if game.fuzzy_has(task, item)), None)
 
 
-# title word -> biome; the title alone is enough
+# "Resonance of <word>" -> the biome; the title alone says it, no task line needed
 TITLE_BIOME = {'wind': 'windy', 'frost': 'snowy', 'sea': 'rainy', 'sand': 'sandstorm', 'flame': 'hell',
                'star': 'starfall', 'corruption': 'corruption', 'darkness': 'null'}
 
 
 def biome_for(title, task=''):
-    """Biome for a Resonance quest: from its title, else its task line. None if unread."""
+    """The biome for a Resonance quest, from its title or else its task line. None if unread."""
     word = game.fold(title).split('of')[-1]
     for key, biome in TITLE_BIOME.items():
         if word.startswith(game.fold(key)):
@@ -95,12 +95,12 @@ def biome_for(title, task=''):
 
 
 def biome_is(now, biome):
-    """Is the biome the logs report (e.g. 'SAND STORM') the one wanted?"""
+    """Is this biome the one wanted? Spacing and case are ignored, e.g. 'SAND STORM'."""
     return bool(biome) and squash(now or '') == squash(biome)
 
 
 def current_biome():
-    """Last biome in the newest Roblox log ('' if none). A run started mid-biome never saw it begin."""
+    """The last biome announced in game ('' if none): a run started mid-biome has not seen its start."""
     try:
         with open(game.newest_log(), encoding='utf-8', errors='ignore') as f:
             lines = f.read().splitlines()[-4000:]
@@ -111,7 +111,7 @@ def current_biome():
 
 
 def play(ev, halt):
-    """Press each key at its time from one start (no drift). 1 ms timer while walking."""
+    """Every key timed from one start time so nothing drifts. Uses a 1 ms timer while walking."""
     winmm = ctypes.windll.winmm
     winmm.timeBeginPeriod(1)
     start = time.perf_counter()
@@ -147,20 +147,15 @@ def drag(dy, n):
 
 
 def look_up():
-    """Camera up, then down in steps until the Offer prompt is in sight.
-    Straight up hides it; the steps cover mouse sensitivity. Returns the prompt text or ''."""
-    for _ in range(4):                  # already in sight at the end of the walk: moving the camera can lose it
+    """Camera up as soon as the walk ends (the mouse only moves down), so a small miss still
+    shows the Offer prompt. Returns the prompt text, or ''."""
+    drag(50, 30)
+    for _ in range(4):
         seen = prompt()
         if seen:
             return seen
         game.paced(0.5)
-    drag(50, 30)
-    for _ in range(8):
-        seen = prompt()
-        if seen:
-            return seen
-        drag(-50, 3)
-    return prompt()
+    return ''
 
 
 def prompt():
@@ -188,7 +183,7 @@ def offer(halt, say, item='', tries=2, vip=True):
             return False
         game.paced(0.8)
         seen = look_up()
-        if halt():                                      # biome may have ended while looking
+        if halt():                                      # the biome may have ended while looking
             return False
         if seen and (not item or same_biome(seen, item)):
             game.tap('e')

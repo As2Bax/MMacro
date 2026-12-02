@@ -24,9 +24,14 @@ STAGGER_S = 8.0          # between launches
 RETRY_S = 60.0           # after a failed launch
 POLL_S = 5.0
 JOIN_S = 360.0           # open this long and never in the server: start it again
-RUN = {}                 # user_id -> {'pid', 'log', 'pos', 'at', 'in'}: clients we launched
-RESTARTS = {}            # user_id -> times keep() started it again, this macro run
-RUN_PATH = os.path.join(game.APP_DIR, 'alts_running.json')     # RUN, kept across restarts
+RUN = {}                 # user_id -> the clients we started
+RESTARTS = {}            # user_id -> times started again in this run
+RUN_PATH = os.path.join(game.APP_DIR, 'alts_running.json')     # keeps RUN when the macro restarts (no sign-ins here)
+PAUSE_PATH = os.path.join(game.APP_DIR, 'alts_paused')         # file exists = alt manager paused, even after a restart
+PAUSED = os.path.exists(PAUSE_PATH)
+STREAK = {}              # user_id -> starts in a row that never got into the game
+KEPT = ('priority', 'last_once', 'bad', 'cap')     # per-account settings saved with the account
+MARK = '796379'          # marks our alt clients, to find leftovers
 _mutex = None
 _launching = threading.Lock()
 
@@ -38,7 +43,7 @@ class _Blob(ctypes.Structure):
 def _dpapi(data, enc):
     f = ctypes.windll.crypt32.CryptProtectData if enc else ctypes.windll.crypt32.CryptUnprotectData
     src, out = _Blob(len(data), ctypes.cast(ctypes.create_string_buffer(data, len(data)), ctypes.POINTER(ctypes.c_char))), _Blob()
-    if not f(ctypes.byref(src), None, None, None, None, 0x1, ctypes.byref(out)):    # UI_FORBIDDEN
+    if not f(ctypes.byref(src), None, None, None, None, 0x1, ctypes.byref(out)):    # no popups
         raise OSError('Windows could not %s a saved sign-in' % ('lock' if enc else 'unlock'))
     try:
         return ctypes.string_at(out.p, out.n)
@@ -52,11 +57,11 @@ def lock(cookie):
 
 def unlock(text):
     if not (text or '').startswith('dpapi:'):
-        return ''            # never trust a plain one on disk
+        return ''            # plain text is never trusted
     try:
         return _dpapi(base64.b64decode(text[6:]), False).decode()
     except (OSError, ValueError):
-        return ''            # other Windows user / PC: sign in again
+        return ''            # other Windows user or PC: sign in again
 
 
 def clean_cookie(value):
@@ -66,7 +71,7 @@ def clean_cookie(value):
     if i != -1:
         s = s[i + len('roblosecurity='):]
     s = re.sub(r'\s+', '', s.split(';', 1)[0]).strip('"\'')
-    return s if re.fullmatch(r'[!-~]+', s) else ''      # header-safe or nothing
+    return s if re.fullmatch(r'[!-~]+', s) else ''      # valid or nothing
 
 
 def load():
@@ -81,7 +86,8 @@ def load():
 def save(accounts):
     os.makedirs(os.path.dirname(PATH), exist_ok=True)
     rows = [{'name': a.get('name', ''), 'user_id': str(a.get('user_id', '')), 'cookie': lock(a['cookie']) if a.get('cookie') else '',
-             'main': bool(a.get('main')), 'on': bool(a.get('on', True)), **({'link': a['link']} if a.get('link') else {})}
+             'main': bool(a.get('main')), 'on': bool(a.get('on', True)), **({'link': a['link']} if a.get('link') else {}),
+             **{k: a[k] for k in KEPT if a.get(k)}}
             for a in accounts]
     tmp = PATH + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
@@ -104,14 +110,14 @@ def _http(url, cookie=None, body=None, csrf=''):
         r = urllib.request.urlopen(req, timeout=15)
     except urllib.error.HTTPError as e:
         r = e
-    except ValueError:                                     # bad header text: its message holds the cookie
+    except ValueError:                                     # bad characters: the message would show the cookie
         raise OSError('that sign-in has a bad character, add the account again') from None
     except (OSError, http.client.HTTPException) as e:
         raise OSError('Roblox did not answer (%s)' % type(e).__name__) from None
     with r:
         try:
             raw = r.read()
-        except (OSError, http.client.HTTPException) as e:      # cut-off answer: not OSError, would end keep()
+        except (OSError, http.client.HTTPException) as e:      # cut-off answer: a failed reply
             raise OSError('Roblox did not answer (%s)' % type(e).__name__) from None
         fresh = cookie
         for c in r.headers.get_all('Set-Cookie') or []:
@@ -216,21 +222,26 @@ def target(link_or_place, cookie=None):
     return str(invite.get('placeId')), invite['linkCode']
 
 
+class Refused(ValueError):
+    """Roblox turned the saved sign-in down: the cookie is bad."""
+
+
 def ticket(account):
     """One-use sign-in ticket. Saves a cookie Roblox rotates into account['cookie']."""
     status, head, _, fresh = _post_csrf('https://auth.roblox.com/v1/authentication-ticket', account['cookie'])
     account['cookie'] = fresh
     t = head.get('rbx-authentication-ticket')
     if not t:
-        raise ValueError('%s: sign-in refused (HTTP %s), add the account again' % (account.get('name'), status))
+        raise (Refused if status == 401 else ValueError)('%s: sign-in refused (HTTP %s), add the account again' % (account.get('name'), status))
     return t
 
 
-def player_uri(tick, place, code=''):
-    req = 'RequestPrivateGame&placeId=%s&linkCode=%s' % (place, code) if code else 'RequestGame&placeId=%s' % place
-    return ('roblox-player:1+launchmode:play+gameinfo:%s+launchtime:%d+browsertrackerid:%d'
+def player_uri(tick, place, code='', job=''):
+    req = ('RequestPrivateGame&placeId=%s&linkCode=%s' % (place, code) if code else
+           'RequestGameJob&placeId=%s&gameId=%s' % (place, job) if job else 'RequestGame&placeId=%s' % place)
+    return ('roblox-player:1+launchmode:play+gameinfo:%s+launchtime:%d+browsertrackerid:%s%06d'
             '+placelauncherurl:https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=%s'
-            '+robloxLocale:en_us+gameLocale:en_us') % (tick, time.time() * 1000, random.randint(10 ** 11, 10 ** 12 - 1), req)
+            '+robloxLocale:en_us+gameLocale:en_us') % (tick, time.time() * 1000, MARK, random.randint(0, 999999), req)
 
 
 def _players():
@@ -302,30 +313,30 @@ def claim_log(t0):
     return min(near)[1] if near else None
 
 
-def launch(account, link_or_place):
+def launch(account, link_or_place, job=''):
     """Start a client signed in as `account` in that server. Returns its pid (also kept in RUN).
     One at a time: a keeper from a run just stopped may still be launching the same account."""
     with _launching:
         uid = str(account['user_id'])
         if uid in RUN:
             return RUN[uid]['pid']
-        return _launch(account, link_or_place, uid)
+        return _launch(account, link_or_place, uid, job)
 
 
-def _launch(account, link_or_place, uid):
+def _launch(account, link_or_place, uid, job=''):
     place, code = target(link_or_place, account.get('cookie'))
-    uri = player_uri(ticket(account), place, code)
+    uri = player_uri(ticket(account), place, code, job)
     hold_mutex()
     before, t0 = set(_players()), time.time()
     mark = 'browsertrackerid:' + uri.split('browsertrackerid:')[1].split('+')[0]
     try:
         os.startfile(uri)
     except OSError:
-        raise OSError('Roblox is not installed or would not start') from None     # the error text holds the ticket
-    pid = _new_pid(before, t0, mark)    # ponytail: ignores halt, stopping mid-wait would leave an untracked client
+        raise OSError('Roblox is not installed or would not start') from None     # the text would show the sign-in ticket
+    pid = _new_pid(before, t0, mark)    # does not stop early: stopping mid-wait would leave an untracked client
     if not pid:
         raise OSError('%s: no Roblox window came up' % account.get('name'))
-    at = _players().get(pid, t0)        # client start time, to spot a reused pid
+    at = _players().get(pid, t0)        # when it started: used to find its log and spot a reused pid
     RUN[uid] = {'pid': pid, 'log': claim_log(at), 'pos': 0, 'at': at, 'in': False}
     save_run()
     return pid
@@ -335,15 +346,16 @@ def account_of(pid):
     return next((uid for uid, r in RUN.items() if r['pid'] == pid), None)
 
 
-def lost(run):
-    """Why this client needs starting again, or None."""
+def lost(run, join_s=None):
+    """Why this client needs starting again, or None. Also notes its server, main menu time and last log line."""
     try:
         p = psutil.Process(run['pid'])
         if p.name().lower() != PLAYER or abs(p.create_time() - run['at']) > 1:
             return 'closed'
     except psutil.Error:
         return 'closed'
-    stuck = None if run.get('in', True) or time.time() - run['at'] < JOIN_S else 'never got into the server'
+    now = time.time()
+    stuck = None if run.get('in', True) or now - run['at'] < (JOIN_S if join_s is None else join_s) else 'never got into the server'
     if not run.get('log'):
         run['log'] = claim_log(run['at'])
         if run['log']:
@@ -357,15 +369,82 @@ def lost(run):
             run['pos'] += len(data)
     except OSError:
         return stuck
+    if data:
+        run['seen'] = now
     for line in data.decode('utf-8', 'replace').splitlines():
+        if game.RPC_MARKER in line:
+            run['rpc'] = now
+            if game.aura_from_line(line) is not None:
+                run['menu'], run['play'] = 0, True
+            elif 'In Main Menu' in line:
+                run['menu'] = run.get('menu') or now
+            continue
+        m = JOB.search(line)
+        if m:
+            run['job'] = m.group(1).lower()
         if game.GAME_OUTPUT in line:
             continue
         if any(k in line for k in game.LOST):
             return 'disconnected'
         if not run.get('in', True) and any(k in line for k in game.JOINED):
-            run['in'], stuck = True, None
+            run['in'], run['in_at'], stuck = True, now, None
             save_run()
     return stuck
+
+
+JOB = re.compile(r"Joining game '([0-9a-fA-F-]+)'")
+
+
+def stale(run, cfg, now=None):
+    """Idle or stuck by the user's limits (0 = off), or None."""
+    now, num = time.time() if now is None else now, lambda k: float(cfg.get(k) or 0)
+    if num('multi_offline_s') and now - max(run['at'], run.get('seen', 0)) >= num('multi_offline_s'):
+        return 'log quiet for %d s' % num('multi_offline_s')
+    if num('multi_inactive_s') and run.get('in', True) and not run.get('rpc') and \
+            now - run.get('in_at', run['at']) >= num('multi_inactive_s'):
+        return 'no game status for %d s' % num('multi_inactive_s')
+    if num('multi_menu_min') and run.get('menu') and now - run['menu'] >= num('multi_menu_min') * 60:
+        return 'sat in the main menu %g min' % num('multi_menu_min')
+    return None
+
+
+CAP_WHY = ('never got into the server', 'no game status')     # count toward the 'may need a captcha' flag
+
+
+def public(link):
+    """A public game (any server), not a private one."""
+    s = str(link or '').strip()
+    return s.isdigit() or not re.search(r'linkCode=|share_links', game.deeplink(game.tidy_link(s)) or 'linkCode=')
+
+
+def prio(a):
+    try:
+        return max(-3, min(3, int(a.get('priority') or 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def order(accounts):
+    """Launch order: main, then priority +3..-3, 'last once' ones at the end; list order breaks ties."""
+    return sorted(accounts, key=lambda a: (not a.get('main'), bool(a.get('last_once')), -prio(a)))
+
+
+def set_paused(on):
+    global PAUSED
+    PAUSED = bool(on)
+    try:
+        if PAUSED:
+            open(PAUSE_PATH, 'w').close()
+        elif os.path.exists(PAUSE_PATH):
+            os.remove(PAUSE_PATH)
+    except OSError:
+        pass
+
+
+def _nap(halt, s):
+    end = time.monotonic() + s
+    while not halt() and time.monotonic() < end:
+        time.sleep(0.5)
 
 
 def kill(uid):
@@ -374,48 +453,94 @@ def kill(uid):
         save_run()
         try:
             p = psutil.Process(run['pid'])
-            if abs(p.create_time() - run['at']) <= 1:     # same client, not a reused pid
+            if abs(p.create_time() - run['at']) <= 1:     # same client, not a new one (the main's) on a reused pid
                 p.kill()
         except psutil.Error:
             pass
 
 
-def keep(accounts, link, halt, say=print, limit=4, stagger=None, spares=False, max_age_h=0):
-    """Thread body: keep every 'on' account in the server, main first, at most `limit` clients.
-    spares: running ones keep their place and one that will not start gives its place to the next.
-    max_age_h: a client open this many hours is started again (0 = never)."""
-    failed, over = {}, set()
+def keep(accounts, link, halt, say=print, limit=4, stagger=None, spares=False, max_age_h=0, exempt=set):
+    """Thread body: keep every 'on' account in the server, main first then by priority, at most `limit` clients.
+    spares: running ones keep their place, one that will not start gives its place to the next, and a spare
+    taking over from a restarted alt joins that alt's own server.
+    max_age_h: a client open this many hours is started again (0 = never).
+    Launch, idle and server limits come from the Accounts page settings."""
+    failed, over, rest, hand, first = {}, set(), set(), [], True
     stagger = STAGGER_S if stagger is None else stagger
     hold_mutex()
     while not halt():
-        on = sorted((a for a in accounts if a.get('on') and a.get('cookie')), key=lambda a: not a.get('main'))
-        pool, now = on, time.time()
-        if spares:
-            pool = sorted((a for a in on if now >= failed.get(str(a['user_id']), 0)), key=lambda a: str(a['user_id']) not in RUN)
-        want = [str(a['user_id']) for a in pool][:max(0, int(limit))]
+        if PAUSED:
+            _nap(halt, POLL_S)
+            continue
+        cfg = game.load_settings()
+        on = order([a for a in accounts if a.get('on') and a.get('cookie') and not (a.get('bad') or a.get('cap'))])
+        by = {str(a['user_id']): a for a in accounts}
+
+        def pick():
+            pool, now = on, time.time()
+            if spares:
+                pool = sorted((a for a in on if now >= failed.get(str(a['user_id']), 0)),
+                              key=lambda a: (str(a['user_id']) not in RUN, str(a['user_id']) in rest))
+            ids, free = [str(a['user_id']) for a in pool], exempt()       # 'no window limit' alts always start
+            return [u for u in ids if u in free] + [u for u in ids if u not in free][:max(0, int(limit))]
+        want, servers = pick(), {}
+        for uid in list(RUN):
+            run, a = RUN[uid], by.get(uid, {})
+            name = a.get('name', uid)
+            why = (run.pop('gone', None) or lost(run, cfg.get('multi_join_s', JOIN_S))) if uid in want else 'not wanted'
+            why = why or stale(run, cfg)
+            if not why and max_age_h and time.time() - run['at'] >= max_age_h * 3600:
+                why = 'ran %g h' % max_age_h
+            job = run.get('job')
+            if not why and job and cfg.get('multi_one_server') and public(a.get('link') or link):
+                if job in servers:
+                    why = 'shared a public server with %s' % servers[job]
+                servers.setdefault(job, name)
+            if run.get('play'):
+                STREAK.pop(uid, None)
+            if why:
+                if why != 'not wanted':
+                    RESTARTS[uid] = RESTARTS.get(uid, 0) + 1
+                    say('%s %s, starting it again' % (name, why))
+                    if why.startswith(CAP_WHY) and a:
+                        _strike(a, cfg, accounts, say)
+                    if spares:          # a spare takes its place, in its server
+                        rest.add(uid)
+                        hand.append((uid, a.get('link') or link, job if public(a.get('link') or link) else ''))
+                kill(uid)
+        if spares and hand:
+            want = pick()           # the restarted ones go behind the spares
         left_out = {a['name'] for a in on if str(a['user_id']) not in want}
         if left_out - over:
             say('%s %s' % (', '.join(sorted(left_out - over)),
                            'waiting as spares' if spares else 'not started: the window limit is %d' % int(limit)))
         over = left_out
-        for uid in list(RUN):
-            why = lost(RUN[uid]) if uid in want else 'not wanted'
-            if not why and max_age_h and time.time() - RUN[uid]['at'] >= max_age_h * 3600:
-                why = 'ran %g h' % max_age_h
-            if why:
-                if why != 'not wanted':
-                    RESTARTS[uid] = RESTARTS.get(uid, 0) + 1
-                    say('%s %s, starting it again' % (next((a['name'] for a in on if str(a['user_id']) == uid), uid), why))
-                kill(uid)
         for a in on:
             uid = str(a['user_id'])
-            if halt() or uid not in want or uid in RUN or time.time() < failed.get(uid, 0):
+            if halt() or uid not in want or uid in RUN or a.get('cap') or time.time() < failed.get(uid, 0):
                 continue
-            old = a['cookie']
+            if first and cfg.get('multi_first_s'):      # a wait before the first launch
+                _nap(halt, float(cfg['multi_first_s']))
+                if halt():
+                    break
+            first = False
+            old, lk, job = a['cookie'], a.get('link') or link, ''
+            took = next((h for h in hand if h[0] != uid), None)
+            if took:
+                hand.remove(took)
+                _, lk, job = took
             try:
-                say('Starting %s' % a['name'])
-                launch(a, a.get('link') or link)
+                say('Starting %s' % a['name'] + (' in its server' if took else ''))
+                launch(a, lk, job) if job else launch(a, lk)
                 failed.pop(uid, None)
+                rest.discard(uid)
+                if a.pop('last_once', None):
+                    save(accounts)
+            except Refused as e:
+                say(str(e))
+                a['bad'] = True
+                save(accounts)
+                say('%s flagged: bad sign-in. Add the account again, then clear the flag' % a['name'])
             except (OSError, ValueError) as e:
                 say(str(e))
                 failed[uid] = time.time() + RETRY_S
@@ -427,12 +552,35 @@ def keep(accounts, link, halt, say=print, limit=4, stagger=None, spares=False, m
                     save(accounts)
                 except OSError:
                     say('%s: new sign-in not saved' % a['name'])
-            end = time.monotonic() + stagger
-            while not halt() and time.monotonic() < end:
-                time.sleep(0.5)
-        end = time.monotonic() + POLL_S
-        while not halt() and time.monotonic() < end:
-            time.sleep(0.5)
+            gate(uid, cfg, halt)
+            _nap(halt, stagger)
+        hand.clear()                # unused: no spare was free
+        _nap(halt, POLL_S)
+
+
+def gate(uid, cfg, halt):
+    """Wait for this alt to join a server before the next launch, up to the gate time in settings."""
+    if not cfg.get('multi_gate', True):
+        return
+    end = time.monotonic() + float(cfg.get('multi_gate_s') or 120)
+    while uid in RUN and not RUN[uid].get('in', True) and time.monotonic() < end and not halt():
+        why = lost(RUN[uid], cfg.get('multi_join_s', JOIN_S))
+        if why:
+            RUN[uid]['gone'] = why          # the keeper acts on it next
+            return
+        time.sleep(1.0)
+
+
+def _strike(a, cfg, accounts, say):
+    """One more start in a row that never got into the game: at the limit the account is flagged."""
+    uid, limit = str(a['user_id']), int(cfg.get('multi_cap_limit', 3) or 0)
+    STREAK[uid] = STREAK.get(uid, 0) + 1
+    if limit and STREAK[uid] >= limit:
+        STREAK.pop(uid)
+        a['cap'] = True
+        save(accounts)
+        say('%s flagged: did not get in %d times in a row, it may need a captcha. Sign in to it in a browser, '
+            'then clear the flag' % (a['name'], limit))
 
 
 restore_run()

@@ -1,10 +1,11 @@
 """Quest Board: claim finished papers, accept the picked kinds, dismiss the rest."""
 import os, re, time
 import cv2
-import game, fishing, crafter, points
+import game, fishing, crafter, points, grail
 
 def legs(k, *steps):
-    """Walk events for the legs (keys, secs[, 'jump']), times scaled by k."""
+    """Key events for a walk, from the squared camera (S east, W west,
+    A south, D north). Each leg is (keys, seconds[, 'jump']); k scales the time."""
     ev, t = [], 0.0
     for st in steps:
         ev += [(t, 'down', c) for c in st[0]]
@@ -16,12 +17,12 @@ def legs(k, *steps):
     return sorted(ev, key=lambda e: e[0])
 
 
-# Every walk leans into a wall to fix its spot, backs off, then jumps the step.
-# Board: line up north, into the step's face, over it, on until the board itself stops it.
+# Each walk leans into a wall to find its spot, backs off, then jumps the step.
+# Board: line up north, over the step, on until the board stops you.
 BOARD = (('d', 1.1), ('s', 4.4), ('w', 0.15), ('s', 2.4, 'jump'))
-# Jake: south to his counter's row, into the step, over it, east until his counter stops it.
+# Jake: south to his counter, over the step, east until the counter stops you.
 JAKE = (('a', 1.55), ('s', 5.0), ('w', 0.15), ('s', 3.3, 'jump'))
-# Lime: west into the beach fence (fixes the spot), step off it, south down the beach, west to his bench.
+# Lime: west into the beach fence, step off it, south down the beach, west to his bench.
 LIME = (('w', 5.5), ('s', 0.1), ('d', 3.55), ('w', 1.7))
 TO_BOARD, TO_BOARD_FREE = legs(1.0, *BOARD), legs(1.25, *BOARD)
 
@@ -30,11 +31,11 @@ KINDS = {'aura': 'Aura Hunt', 'biome': 'Biome Breakthrough', 'meditation': 'Medi
 OPEN_S = 4.0
 
 
-MAX_ACTIVE = 3      # board quest limit
-last_done = {'claim': [], 'accept': [], 'dismiss': []}     # titles from the last visit, for the webhook
+MAX_ACTIVE = 3      # most quests the board holds at once
+last_done = {'claim': [], 'accept': [], 'dismiss': []}     # titles from the last visit
 CLAIM_SHOT = os.path.join(game.APP_DIR, 'claim_missed.png')
 last_shot = None    # PNG: the board after a claim, or the end of a Player Hunt
-last_hunt = {'servers': 0, 'progress': None}               # last Player Hunt: public servers joined, (kills, goal)
+last_hunt = {'servers': 0, 'progress': None}               # last Player Hunt: servers joined, (kills, goal)
 TASK_WORDS = ('give', 'roll', 'catch', 'kill', 'offer', 'collect', 'play the game', 'find and', 'fish', 'talk')
 OTHER = ('symbol', 'clover')
 NPCS = {'lime': 'Lime', 'stella': 'Stella', 'jake': 'Jake', 'mari': 'Mari'}
@@ -103,7 +104,8 @@ def text(box):
 
 
 def title_text(box):
-    """The paper's title: the left part of the band (small windows pull player rows in from the right)."""
+    """The paper's title, from the left edge. On small windows, player list rows reach
+    into the band's right side and are left out."""
     rows = crafter._read(box)
     mid_x = box[0] + 0.56 * (box[2] - box[0])
     return ' '.join(r[0] for r in rows if r[1] < mid_x) or ' '.join(r[0] for r in rows)
@@ -146,7 +148,8 @@ def _word(w):
 
 
 def clean(title):
-    """Fix read words that look like known quest words ('Ployer Hunt #1' -> 'Player Hunt #1')."""
+    """Fix misread words in a title ('Ployer Hunt #1' ->
+    'Player Hunt #1'). Other words are left as read."""
     return ' '.join(_word(w.rstrip('.,!?:;"')) or w for w in (title or '').split())
 
 
@@ -233,7 +236,10 @@ def fraction(text):
 
 
 def quests(rows):
-    """Split the menu rows into quests: [(title row, rows under it)]. A title is a line that is not a task or a bar."""
+    """The menu split into quests, top to bottom: [(title row, the rows under it)]. Each one is its name, its task
+    line(s) and their progress bars, so a name is a line that is not a task, a task's wrapped end ('...to the Grail
+    of' / 'Resonance.') nor a bar; a line straight under a name with nothing else yet is its description or the
+    name's own wrap. Names MMacro doesn't know split quests the same way (their kind reads None)."""
     out, in_task = [], False
     for r in rows:
         if fraction(r[0]):
@@ -295,8 +301,8 @@ def next_paper():
 
 
 def claim_lit():
-    """Is the Claim button lit? A greyed one (quest not done) still reads, but its text is dim; lit button text
-    is bright colour (~8% of the box on Accept/Dismiss, 0% on a greyed Claim)."""
+    """Is the Claim button lit? A greyed one (quest not done) has dim text;
+    lit text is bright (about 8% of the box on Accept/Dismiss, 0% on a greyed Claim)."""
     a = game.grab(panel(*ACCEPT)).astype(int)
     m = a.max(axis=2)
     return ((m > 200) & (m - a.min(axis=2) > 100)).mean() > 0.02
@@ -311,7 +317,7 @@ def press(box, title, say, what):
     ok = same(t, title) and has(b, 'claim') if what == 'accept' else bool(t) and not same(t, title)
     say(('quest_%s title="%s"' if ok else 'WARN quest_%s_no_change title="%s"') % (what, title))
     if not ok and what == 'claim' and not os.path.exists(CLAIM_SHOT):
-        try:                                            # first miss only: a picture to tune the lit check
+        try:                                            # first miss only: save a picture to check against
             cv2.imwrite(CLAIM_SHOT, cv2.cvtColor(game._grab_window(), cv2.COLOR_RGB2BGR))
         except Exception:
             pass
@@ -319,8 +325,10 @@ def press(box, title, say, what):
 
 
 def board(halt, picked, say, taken, finished, drop=(), look=False, dismiss=False):
-    """Page the board as needed: claim finished titles, dismiss failed deliveries, then take picked papers
-    while a slot is free. `look` checks lit Claims even when every slot is taken. Returns (claimed, accepted, dismissed, active)."""
+    """Work the open board as far as needed: claim the `finished` titles, dismiss the
+    taken `drop` ones (deliveries that didn't go through), then, while a slot is free, take picked papers and
+    dismiss unpicked ones (`dismiss` off: page past them, they stay). `look`: page round once for lit Claims even with every slot taken.
+    Returns (claimed, accepted, dismissed, active)."""
     claimed = accepted = dismissed = 0
     active, finished, drop, missed = taken, list(finished), list(drop), set()
     first = None                                        # first paper seen since the last change: back to it = done
@@ -379,7 +387,7 @@ TURN_S = 1.5        # Left arrow held this long ~ half a turn
 
 
 def turn_round(secs=None):
-    """Swing the camera with the Left arrow (mouse sensitivity can't change it): 1.5 s ~ 180, 0.75 s ~ 90 left."""
+    """Turn the camera left by holding the Left arrow: 1.5 s is about 180 degrees, 0.75 s about 90."""
     game._send(0x25, 0x1, 0x4B)
     try:
         time.sleep(TURN_S if secs is None else secs)
@@ -393,22 +401,23 @@ def view():
 
 
 def turn_once(secs, say):
-    """One camera turn that really happens: Roblox drops an arrow press now and then, so if the view barely
-    changed the turn is pressed again (at most twice more)."""
+    """One camera turn that really happens: a key press is sometimes lost, so if the view barely
+    changed the turn is tried again (at most twice more)."""
     before = view()
     for go in range(3):
         turn_round(secs)
         game.paced(0.5)
         moved = abs(view() - before).mean()
         say('turn_view_change=%.1f attempt=%d' % (moved, go + 1))
-        if moved > 5:            # still ~2, a half turn ~7.6
+        if moved > 5:            # no turn gives about 2, a half turn about 7.6
             return True
         say('WARN turn_dropped attempt=%d/3' % (go + 1))
     return False
 
 
 def squared(halt):
-    """Reset and square the camera, skipping the daily-rewards check (it would hold the walk up)."""
+    """Reset, then square the camera, without the daily-rewards check
+    (it held the walk up ~15 s); that check waits for the next normal squaring."""
     later, game.after_align = game.after_align, None
     try:
         return fishing.respawn(halt) and game.align_camera(halt)
@@ -421,8 +430,8 @@ TALK_MAX_S = 20.0   # the whole talk, choices included
 GIVE_WORDS = ('give', 'deliver', 'brought', 'hand')
 BYE_WORDS = ('bye', 'leave', 'nevermind', 'later', 'shop')
 
-# who -> (legs or None for the cauldron walk, camera turn after); a None route = no walk known yet
-# Jake: from the board, north, press onto the block's north face, then north and east into his shop's west wall
+# who -> (legs or 'cauldron', camera turn after); None = no walk known yet
+# Jake: from the board, north onto the block, then north and east into his shop wall
 TO_NPC = {'Jake': (BOARD + (('a', 1.45), ('s', 0.45), ('d', 0.7), ('a', 1.45), ('s', 0.7)), 1.5),
           'Lime': (LIME, 0.0),
           'Stella': ('cauldron', 0.0)}
@@ -433,7 +442,7 @@ def dialogue():
     cb = points.box('dialogueChoicesFrame')
     if cb is None:
         return '', []
-    h = (cb[2] - cb[0]) / 3.031                         # the box keeps this shape; choices are its bottom strip
+    h = (cb[2] - cb[0]) / 3.031                         # choices are the box's bottom strip
     said = text((cb[0], int(cb[1] - 0.83 * h), cb[2], int(cb[1] - 0.08 * h)))
     return said, (crafter._read(cb) if said else [])
 
@@ -447,7 +456,7 @@ def pick(rows):
 
 def _failed(who, step, seen, say, how='failed'):
     """Log a delivery that clearly failed ('failed') or may have gone through ('given'); returns `how`."""
-    game.screenshot('delivery_fail.png')                # newest only
+    game.screenshot('delivery_fail.png')                # keeps only the newest
     say('WARN delivery_%s npc=%s step=%s seen="%s"' % ('failed' if how == 'failed' else 'unsure', who, step,
                                                        (seen or '')[:160].replace('"', "'")))
     return how
@@ -542,7 +551,7 @@ def deliver(who, halt, vip, say):
 
 
 PUBLIC = 'https://www.roblox.com/games/15532962292'
-SKILL_VK = (0x51, 0x45, 0x46, 0x56, 0x52, 0x54, 0x5A, 0x58)     # Q E F V R T Z X: every key an aura skill binds
+SKILL_VK = (0x51, 0x45, 0x46, 0x56, 0x52, 0x54, 0x5A, 0x58)     # Q E F V R T Z X: the aura skill keys
 HUNT_MIN = 30       # in all, then back to the private server
 SERVER_MIN = 5      # per public server: no kill in that time = hop to another
 HUNT_LOOK_S = 30
@@ -577,7 +586,7 @@ def pvp_on(halt, say):
     pvp = _row(crafter._read(centre), 'pvp mode', 'pvp')
     ok = False
     if pvp:
-        # ponytail: tick box spot set at 2560x1440; recheck on other sizes
+        # tick box spot was set at 2560x1440; may be off at other sizes
         bx, by, r = int(x0 + w / 2 - 0.0278 * h), int(pvp[2]), int(0.0105 * h)
         tick = lambda: (game.grab((bx - r, by - r, bx + r, by + r)).astype(int).min(axis=2) > 200).mean() > 0.08
         ok = tick()
@@ -593,7 +602,7 @@ def pvp_on(halt, say):
     return ok
 
 
-IN_PUBLIC = False   # in a public server for a hunt: no biome webhooks
+IN_PUBLIC = False   # in a public server for a hunt: no biome alerts
 
 
 def kills(p):
@@ -601,8 +610,11 @@ def kills(p):
 
 
 def hunt_players(halt, aura, private, say, minutes=HUNT_MIN, news=lambda title, detail: None):
-    """Player Hunt: join a public server, wear the aura, press the skill keys while the camera sweeps. Stops when
-    the quest shows done or its dot is unexplained; hops servers after SERVER_MIN with no kill; gives up after `minutes`.
+    """Player Hunt: join a public server with the aura on, keep every skill key going while the camera sweeps
+    round. Stops once the Quests menu shows it finished, or on a quest dot the menu can't explain ('dot': the board is checked).
+    With no kill for SERVER_MIN it hops to another public server. After `minutes` it gives up.
+    Then back to the private server, unless stopped. `news` gets the start and every stay or hop.
+    last_hunt and last_shot hold the end.
     Returns 'done', 'dot', 'timeout', 'stopped' or 'join_failed'."""
     global IN_PUBLIC, last_shot
     import equip
@@ -648,7 +660,8 @@ def hunt_players(halt, aura, private, say, minutes=HUNT_MIN, news=lambda title, 
                         why = 'done'
                         break
                     if got and not got[1]:
-                        # ponytail: an unexplained dot is most likely this hunt; the board checks it.
+                        # a dot the menu doesn't explain is most likely this hunt; the board tells
+                        # (its Claim lights up). Costs one trip back if it was another quest.
                         why = 'dot'
                         break
                 if time.monotonic() >= hop:             # every SERVER_MIN, dot or not: done? then stay or hop
@@ -673,25 +686,57 @@ def hunt_players(halt, aura, private, say, minutes=HUNT_MIN, news=lambda title, 
         say('hunt_end reason=%s' % why)
         last_shot = game.shot_png()                     # before leaving the public server
         try:
-            if private and not halt():                  # Stop: no more server switches
-                game.rejoin(private, say=say, stop=halt, frozen='back to the private server')
+            for go in range(1, 4) if private else ():
+                if halt():                              # Stop: no more server switches
+                    break
+                try:                                    # a failed rejoin left the run in the public server
+                    if game.rejoin(private, say=say, stop=halt, frozen='back to the private server',
+                                   browser=bool(game.load_settings().get('rejoin_browser'))):
+                        break
+                except Exception as e:
+                    say('WARN hunt_rejoin_error type=%s msg="%s"' % (type(e).__name__, e))
+                say('WARN hunt_private_rejoin_failed attempt=%d/3' % go)
         finally:
             IN_PUBLIC = False       # only once back in the private server
     return why
 
 
+owed = False        # a board look still owed: the board didn't open, or waited for a Grail offer
+WAITING = set()     # biomes the open Resonance quests can be offered in
+
+
+def waits_for(now):
+    """Is `now` (the biome the log names) one an open Resonance quest can be offered in?"""
+    return any(grail.biome_is(now, b) for b in WAITING)
+
+
+def _waiting(open_, picked):
+    global WAITING
+    WAITING = {grail.biome_for(t, task) for t, task in open_ if kind(t, task) == 'resonance'} - {None} \
+        if 'resonance' in picked else set()
+
+
 def visit(halt, picked, vip, say, drop=(), look=False, dismiss=False):
-    """Walk to the board and work it. Returns (counts or None, open quests). Skips the walk when nothing needs doing;
-    `look` forces a check, since the menu can miss a finished quest."""
-    global last_shot
+    """Walk to the board and work it. Returns (board()'s counts or None if it never opened, open quests
+    [(title, task line)] read after). Stays put when nothing is finished or to drop and every slot is taken,
+    unless `look` (a quest dot, a hunt or delivery just ended: the menu can miss a finished quest)."""
+    global last_shot, owed
     route = TO_BOARD if vip else TO_BOARD_FREE
     last_shot = None
     for v in last_done.values():
         del v[:]
-    taken, finished, open_ = menu(halt) or (0, [], [])
+    look = look or owed or badge()                      # the menu read below clears the dot
+    read = menu(halt)
+    taken, finished, open_ = read or (0, [], [])
+    if read is not None:
+        _waiting(open_, picked)
     say('quest_menu active=%d finished="%s" look=%s' % (taken, ', '.join(finished), look))
     if not finished and not drop and not look and taken >= MAX_ACTIVE:
         return (0, 0, 0, taken), open_
+    owed = True
+    if WAITING and waits_for(grail.current_biome()):    # the Grail first: a short biome ends during a board visit
+        say('quest_board_later reason=resonance_biome')
+        return None, open_
     got = None
     for go in (1, 2):                                   # a walk that went off course is walked once more
         if halt() or not squared(halt):
@@ -710,6 +755,7 @@ def visit(halt, picked, vip, say, drop=(), look=False, dismiss=False):
             break
         game.screenshot('quest_board_missed.png')
         say('WARN quest_board_missed attempt=%d/2' % go)
+    owed = got is None
     if got is not None or is_open():
         if got and got[0]:
             last_shot = game.shot_png()                 # the board after claiming
@@ -717,6 +763,8 @@ def visit(halt, picked, vip, say, drop=(), look=False, dismiss=False):
         game.click((x0 + x1) // 2, int(y0 + 0.87 * (y1 - y0)), park=False)        # Exit
         game.paced(1.0)
     after = menu(halt)                                  # also clears the dot an accept leaves
+    if after is not None:
+        _waiting(after[2], picked)
     if got and after:                                   # the menu's own count, not a sum on a misread start
         got = got[:3] + (after[0],)
     elif got:
