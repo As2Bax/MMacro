@@ -1,8 +1,8 @@
-"""Auto Chalice: offer each biome's item once; each new biome joins the boost."""
+"""Auto Chalice: offer each biome's item at the Grail once; every new biome joins the boost and the hour starts again."""
 import time
 
 HOUR = 3600
-# biome -> (item, luck %, roll speed %)
+# biome (as the logs name it) -> item offered, luck %, roll speed %
 BOOST = {'WINDY': ('Wind Essence', 2, 1), 'SNOWY': ('Icicle', 2, 1), 'RAINY': ('Rainy Bottle', 2, 1),
          'SAND STORM': ('Hour Glass', 3, 1.5), 'HELL': ('Eternal Flame', 5, 2.5),
          'STARFALL': ('Piece of Star', 5, 2.5), 'HEAVEN': ('Feather Vial', 5, 2.5),

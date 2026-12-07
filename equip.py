@@ -38,10 +38,16 @@ def resolve(text):
 
 
 def search_terms(name):
-    """Exact search with symbols dropped, then the loose one."""
-    name = name.replace('_', ' : ')
-    plain = re.sub(r'\s+', ' ', re.sub(r'[^\x20-\x7e]+', ' ', name)).strip() or name
-    return game.exact(plain), loose_term(name)
+    """Exact search (symbols the labels don't show left out), then the loose one for labels with extra letters."""
+    parts = [re.sub(r'\s+', ' ', re.sub(r'[^\x20-\x7e]+', ' ', p)).strip() for p in name.split('_')]
+    # a part of only symbols: no ' : ' or anchor on that end, the label still has it
+    plain = ' : '.join(p for p in parts if p) or name
+    inner = ' : '.join(re.sub(r'(?<=[\x21-\x7e])\s*[^\x20-\x7e]+\s*(?=[\x21-\x7e])', '\0', p.strip(' ' + ''.join(
+        c for c in p if not ' ' <= c <= '~'))) for p in name.split('_') if re.sub(r'[^\x20-\x7e]+', '', p).strip())
+    term = game.exact(inner or plain).replace('\0', '.*')     # a symbol inside the name: anything there
+    if any(parts):
+        term = term[1 if not parts[0] else 0:len(term) - (not parts[-1])]
+    return term, loose_term(plain if not (parts[0] and parts[-1]) else name.replace('_', ' : '))
 
 
 def loose_term(name):
@@ -172,12 +178,13 @@ def find(aura, halt, say, skip=()):
     """Click searched cells (minus `skip`) until the panel names `aura`; the cell or None."""
     if halt() or not points.click(REGULAR, 0.2):
         return None
-    for term in dict.fromkeys(search_terms(aura)):
+    for term in dict.fromkeys(t for t in search_terms(aura) if t):
         if not points.click('auraStorageAuraSearchContent', 0.15):
             return None
         game.type_term(term)
         if not nap(0.5, halt):
             return None
+        last = ''
         for cell in CELLS:                      # copies and variants share a name
             if cell in skip:
                 continue
@@ -186,6 +193,10 @@ def find(aura, halt, say, skip=()):
             now = shown()
             if now is not None and norm(now) == norm(aura):
                 return cell
+            # ponytail: nothing new named = past the last result; each read takes ~15 s on a slow PC
+            if now is None or norm(now) == last:
+                break
+            last = norm(now)
     return None
 
 
@@ -218,6 +229,10 @@ def equip(aura, halt, say=print, logged=lambda since: False, other=lambda since:
             say('WARN aura_not_found aura="%s" attempt=%d/%d' % (aura, go, TRIES))
             continue
         state = button()
+        for _ in range(2):                      # right after joining the button can draw late
+            if state is not None or not nap(1.0, halt):
+                break
+            state = button()
         now = shown()                           # a cell click can land late
         if now is not None and norm(now) != norm(aura):
             wrong.add(cell)

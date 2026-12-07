@@ -1,4 +1,4 @@
-"""Dashboard data, read every second."""
+"""Dashboard and shell data, read every second on the Tk thread."""
 import collections
 import itertools
 import os
@@ -41,7 +41,7 @@ def push(app, text, kind='', ms=2200):
 
 
 def _watch_notices(app):
-    """Also send notices to the page."""
+    """Notices (toasts over Roblox) also go to the page."""
     m = mod(app)
     app._web_notices = collections.deque(maxlen=8)
     shown, kinds = app.notice, {m.BAD: 'bad', m.GOOD: 'good'}
@@ -69,7 +69,7 @@ def live(app):
         'run_s': int(time.time() - app.run_wall) if running and app.run_wall else 0,
         'phase': phase[:1].upper() + phase[1:],
         'recent': _recent(app),
-        'alts': len(m.multi_accounts.RUN) if app.multi_on.get() else None,
+        'alts_running': len(m.multi_accounts.RUN) if app.multi_on.get() else None,
         'webhook_set': m.clean_url(app.webhook.get()).startswith('https://'),
         'link_set': bool(app.server.get().strip()),
         'notices': list(app._web_notices),

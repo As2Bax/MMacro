@@ -1,4 +1,4 @@
-// Accounts page: alt windows paused part of the time to save CPU.
+// Accounts page part: multi_cpu. Alt windows paused part of the time to save CPU.
 import { h, card, row, toggle, number, chips, sub } from '../app.js';
 import { below } from './macro.js';
 

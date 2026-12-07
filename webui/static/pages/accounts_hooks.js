@@ -1,4 +1,4 @@
-// Accounts page: webhooks per account and biome, other webhooks, finds over time, your biomes, detection speed.
+// Accounts page part: multi_hooks. Biome webhooks, other webhooks, finds, your biomes, detection speed.
 import { h, card, row, toggle, text, select, button, buttons, dot, enterList, api, toast, S } from '../app.js';
 import { ask, below, cap } from './macro.js';
 
@@ -14,7 +14,7 @@ async function save(key, v, ok) {
   catch (e) { toast(cap(e.message), 'bad', 5000); return false; }
 }
 
-function pick(choices, now, label) {     // one of a few chips
+function pick(choices, now, label) {
   const box = h('div', { class: 'chips', role: 'group', 'aria-label': label });
   box._v = now;
   const btns = choices.map(([v, l]) => h('button', { class: 'ch', type: 'button', text: l, 'aria-pressed': String(v === now),

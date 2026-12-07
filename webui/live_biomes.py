@@ -1,4 +1,5 @@
-"""Stats page data. Files are re-read only when they change."""
+"""Stats page data, the same numbers App._draw_stats and App._fill_biomes show. Files are re-read only when they change."""
+import collections
 import os
 import time
 
@@ -50,10 +51,12 @@ def run_stats(app):
 
 
 def biome_counts(app):
+    """Counted only when the history file changes."""
     m = mod(app)
-    seen = {}
-    for _, name in _cached(m.game.HISTORY_FILE, app.history):
-        seen[name] = seen.get(name, 0) + 1
+    return _cached(m.game.HISTORY_FILE, lambda: _counts(m, collections.Counter(n for _, n in app.history())))
+
+
+def _counts(m, seen):
     top = max(seen.values()) if seen else 1
     colour = lambda n: m.hexcolour(m.BIOME_COLOURS[n])
     return {

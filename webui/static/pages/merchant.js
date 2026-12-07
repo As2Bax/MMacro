@@ -1,5 +1,5 @@
-// Merchants and Eden: detection, collection and a shopping list per merchant, the Eden detector.
-import { h, card, row, toggle, switchEl, text, chips, button, sub, animate, animateNumber, swap, enterList, toast, api, S, META } from '../app.js';
+// Merchants and Eden: detection, collection, shopping list per merchant, Eden detector.
+import { h, card, row, toggle, switchEl, text, chips, button, sub, animate, animateNumber, swap, enterList, toast, modal, api, S, META } from '../app.js';
 
 const X = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" ' +
   'stroke-linecap="round" aria-hidden="true"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7"/></svg>';
@@ -20,6 +20,14 @@ async function add(name) {
   const have = items();
   if (Object.keys(have).some(n => n.toLowerCase() === name.toLowerCase()) || await save({ ...have, [name]: '' }))
     el.add.value = '';
+}
+
+async function usePreset(name) {      // replaces this merchant's list
+  const want = META.settings.buy_items?.presets?.[el.m]?.[name];
+  if (!want) return;
+  if (Object.keys(items()).length && !await modal({ title: 'Load preset', text: `Replace ${el.m}'s list with ${name}?`,
+    buttons: [['Cancel', false], ['Replace', true]] })) return;
+  save(Object.fromEntries(want.map(n => [n, ''])));
 }
 
 async function remove(name, r) {
@@ -78,7 +86,10 @@ function draw(v = lists()) {
     enterList(el.list, names.length ? names : [''], n => n,
       n => n ? itemRow(n) : h('div', { class: 'empty', text: `Nothing on ${el.m}'s list yet` }));
     el.pick.replaceChildren(h('option', { value: '', text: 'List' }),
-      (META.settings.buy_items?.items || []).filter(n => !(n in mine)).map(n => h('option', { value: n, text: n })));
+      ...(META.settings.buy_items?.items || []).filter(n => !(n in mine)).map(n => h('option', { value: n, text: n })));
+    const presets = Object.keys(META.settings.buy_items?.presets?.[el.m] || {});
+    el.preset.replaceChildren(h('option', { value: '', text: 'Preset' }), ...presets.map(n => h('option', { value: n, text: n })));
+    el.preset.hidden = !presets.length;
     el.count.hidden = el.head.hidden = !names.length;
     animateNumber(el.num, names.length);
   }
@@ -91,12 +102,14 @@ function draw(v = lists()) {
 export default {
   render(root) {
     root.classList.add('cols', 'shop');
-    META.settings.collect_merchants?.choices.sort();   // sorted so it shows Jester, Mari, Rin
+    META.settings.collect_merchants?.choices.sort();   // tk builds them backwards; it shows Jester, Mari
 
     el.add = h('input', { class: 'in', placeholder: 'Item name', 'aria-label': 'Item name', spellcheck: 'false', autocomplete: 'off' });
     el.add.addEventListener('keydown', e => e.key === 'Enter' && add(el.add.value));
     el.pick = h('select', { class: 'in', 'aria-label': 'Pick an item from the list' });
     el.pick.addEventListener('change', () => { const n = el.pick.value; el.pick.value = ''; add(n); });
+    el.preset = h('select', { class: 'in', 'aria-label': 'Load a preset list' });
+    el.preset.addEventListener('change', () => { const n = el.preset.value; el.preset.value = ''; usePreset(n); });
     el.list = h('div', { class: 'shop-rows' });
     el.num = h('span', { class: 'n' });
     el.count = h('span', { class: 'meta' }, el.num, ' chosen');
@@ -110,12 +123,12 @@ export default {
         h('h3', { class: 'h' }, 'Items to buy', el.count),
         h('p', { class: 'hp shop-hint', text: 'Each merchant buys only its own list. Leave Amount empty to buy all they have' }),
         h('div', { class: 'shop-tabs' }, tabs()),
-        h('div', { class: 'shop-add' }, el.add, el.pick, button('Add', () => add(el.add.value))),
+        h('div', { class: 'shop-add' }, el.add, el.pick, el.preset, button('Add', () => add(el.add.value))),
         el.head = h('div', { class: 'shop-head', 'aria-hidden': 'true' }, h('span'), h('span', { text: 'Amount' }), h('span')),
         el.list));
 
     const eden = switchEl('eden_on', 'Eden detector');
-    eden.addEventListener('change', e => {      // capture runs first, so the app is never asked, or it would pop its own box
+    eden.addEventListener('change', e => {      // capture runs first: never ask the app, which would pop its own box
       if (!eden.checked || !S.settings.fish_on) return;
       e.stopImmediatePropagation();
       eden.checked = false;
@@ -127,6 +140,8 @@ export default {
       row('Walk to Eden', 'Set Contract only if its click misses',
         button('Set Contract', 'calibrate', { args: { only: 'contract' } }), switchEl('eden_path', 'Walk to Eden')),
       toggle('eden_record', 'Record Eden', 'Saves a 60 second clip of Eden'),
+      row('Leave limbo in', 'Resets to main world to roll in these biomes, Goes back to limbo after biome ends.',
+        sub(chips('eden_leave', { label: 'Leave limbo in' }))),
       row('Discord user to ping', 'Discord user id pinged for Eden',
         text('eden_ping', { width: 180, mono: true, placeholder: 'User ID', label: 'Discord user id pinged for Eden' })));
 

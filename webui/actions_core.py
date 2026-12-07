@@ -1,14 +1,15 @@
-"""Buttons every page can use. Run on the Tk thread, return JSON-able data."""
+"""Buttons every page can use. Each runs on the Tk thread with (app, args) and returns something JSON-able."""
 import os
 
+import bgmode
 from webui.settings import mod
 
 
 def pop_up(win):
-    """Tk Toplevel for the hidden tk window, shown in front of the web window."""
+    """A tk Toplevel made for the hidden tk window (transient to it) shown in front of the web window."""
     if win is None or not win.winfo_exists():
         return
-    win.wm_transient('')  # else it follows the hidden master and never shows
+    win.wm_transient('')            # a transient follows its hidden master and never shows
     win.deiconify()
     win.lift()
     win.attributes('-topmost', True)
@@ -17,25 +18,31 @@ def pop_up(win):
 
 
 def later(app, fn):
-    """For anything that may open a dialog: answer the page now, run it next Tk turn."""
+    """For anything that may open a dialog: answer the page now, run it on the next Tk turn."""
     app.root.after(0, fn)
     return 'started'
 
 
 def start(app, args):
     if not app.running:
-        app.start()
+        cfg, g = mod(app).game.load_settings(), mod(app).game
+        if cfg.get('bg_on') is True and not g.deeplink(g.tidy_link(app.server.get())):
+            return {'running': False, 'link_needed': True}           # Background mode opens Roblox itself: the page asks
+        who = bgmode.needs_password(cfg)
+        if who:                     # Background mode needs it: the page asks once, then Start again
+            return {'running': False, 'password_for': who}
+        app.start()                 # the tk Start button
     return {'running': app.running}
 
 
 def stop(app, args):
-    if app.running:
+    if app.running or app.bg_outer():           # Background mode: the run is in the other session
         app.stop()
     return {'running': app.running}
 
 
 def close(app, args):
-    """Window close: stops a run, else quits."""
+    """The window's X, as the tk X: stops a run, else quits."""
     if app.running:
         app.stop()
         return 'stopping'

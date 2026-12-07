@@ -1,4 +1,4 @@
-"""Stella's cauldron: find a recipe, add ingredients, craft, and read the result."""
+"""Stella's cauldron: find a recipe, add ingredients, Craft, and read the result, each step checked by sight."""
 import difflib
 import io
 import re
@@ -20,17 +20,17 @@ TRIES = 3
 CLICK_TRAVEL_S = 0.1
 HOVER_S = 0.08           # so Roblox sees the hover
 TWICE_GAP_S = 0.06
-AUTO_TINT = 22           # green tint over red
-FILL_STEP = 15          # green to blue step
-STEADY_N, STEADY_S = 3, 10.0    # Auto must read still 3 times, within 10 s
-STILL = 20              # max fill change between reads; a flash changes it more
+AUTO_TINT = 22           # Auto's tint lifts green over red by ~45
+FILL_STEP = 15          # green -> blue moves Auto's fill blue by ~37
+STEADY_N, STEADY_S = 3, 10.0    # 3 agreeing reads ~0.3 s apart, up to 10 s
+STILL = 20              # most a fill may move between those reads (flashes move it 30-60)
 TOAST_S = 1.5
-WARNINGS = 4             # Add Everything's own, plus one per item
+WARNINGS = 4             # Add Everything's, then one per item
 LATE_WARN_S = 1.0        # a warning can show just after "completed"
 TICK_DIFF = 12           # the tick changes the box this much
 last_shot = None         # PNG of the last crafted notification
 last_words = ''          # blue notification that isn't a crafted one
-CRAFTED = re.compile(r'[ct][rf]?[aof]{1,2}ft')   # OCR misreads of "crafted"
+CRAFTED = re.compile(r'[ct][rf]?[aof]{1,2}ft')   # OCR reads: crofted, trafted, cfaft
 BADGE = (111, 181, 255)  # notification text blue
 BADGE_TOL = 14
 BADGE_INK = 0.0005       # share of that blue before reading
@@ -53,7 +53,7 @@ def _fit(w, h, ratio):
 
 
 def layout():
-    """Screen boxes (l, t, r, b) and click points (x, y), scaled to the client size."""
+    """Screen boxes (l, t, r, b) and click points (x, y) of the crafting screen, from the client's size."""
     l, t, r, b = game.client_box((0.0, 0.0, 1.0, 1.0))
     W, H = r - l, b - t
     o = {}
@@ -145,7 +145,7 @@ def named(lines, name):
 
 
 def _until(check, seconds, halt):
-    """Call check() about every 0.3 s for `seconds`; None if it gives nothing or halt() is true."""
+    """check() until it gives something, about every 0.3 s for `seconds`. None if it never does or on halt."""
     end = time.monotonic() + seconds * game.LIMIT          # real seconds: slow reads don't stretch it
     while True:
         t0 = time.monotonic()
@@ -154,7 +154,7 @@ def _until(check, seconds, halt):
             return v
         if halt() or t0 >= end:
             return None
-        game.paced(max(0.1, 0.3 - (time.monotonic() - t0) / max(game.PACE, 0.1)))   # a slow read already waited
+        game.paced(max(0.1, 0.3 - (time.monotonic() - t0) / max(game.PACE, 0.1)))   # a slow read was wait enough
 
 
 def _click(at, twice=False):
@@ -218,13 +218,13 @@ def _share(box, rgb):
 
 
 def _ours(box, name):
-    """Is this box `name`? Its colour must beat the other two Godly Potions' colours."""
+    """Is this box the godly potion `name`: more of its colour than of either brother's?"""
     mine = _share(box, GODLY[name])
     return mine > 0.002 and all(mine > _share(box, c) for n, c in GODLY.items() if n != name)
 
 
 def boxes(n=3):
-    """The first n recipe boxes in the list, top down."""
+    """The first n recipe boxes in the list, top down: full width, each 0.195 of the list's height, 0.02 apart."""
     l, t, r, b = layout()['list']
     w, h = r - l, b - t
     return [(l + 0.015 * w, t + k * 0.215 * h, r - 0.015 * w, t + k * 0.215 * h + 0.195 * h) for k in range(n)]
@@ -284,7 +284,8 @@ def _fill(box):
 
 
 def _read_auto():
-    """(state, tint, raw) of Auto: state is 'off', 'add' (green), 'craft' (teal-blue) or None."""
+    """(state, tint, raw): Auto's fill minus Open Recipe's (backdrop cancels); state 'off', 'add' (green),
+    'craft' (teal-blue) or None; raw is both fills, for the still check."""
     o = layout()
     a, (ox, _) = o['auto'], o['open']
     half = (a[2] - a[0]) / 2
@@ -312,7 +313,8 @@ def auto_add_on():
 
 
 def _steady(halt):
-    """(state, tint) once reads agree on a still screen, else (None, None). Flashing lights can fake the colour."""
+    """(state, tint) once STEADY_N reads in a row agree and neither fill moved. Flashes behind the see-through
+    buttons misread blue as green or off, so only a still screen counts. (None, None) if it never settles."""
     seen, end = [], time.monotonic() + STEADY_S * game.LIMIT
     while not halt() and time.monotonic() < end:
         seen = (seen + [_read_auto()])[-STEADY_N:]
@@ -325,8 +327,8 @@ def _steady(halt):
 
 
 def turn_auto_on(halt):
-    """Press Auto until blue. Never pressed when already blue or unsure. Green that moved after a press counts as blue,
-    since pressing again would turn it off."""
+    """Press Auto until blue (off -> green -> blue); never pressed when already blue or when the reads disagree.
+    Green that moves but still reads green counts as blue: pressing again would turn it off."""
     a = layout()['auto']
     at = ((a[0] + a[2]) / 2, (a[1] + a[3]) / 2)
     game.paced(0.5)     # ponytail: guess - Auto may briefly show the last recipe's colour
@@ -355,7 +357,7 @@ def turn_auto_on(halt):
             return True                                     # moved but still reads green: blue on this screen
         if now is None:
             return False
-        # 'off': the press turned it off; try again. 'add' unmoved: click lost
+        # 'off': blue read as green, the press turned it off; round again. 'add' unmoved: click lost
     return False
 
 
@@ -379,7 +381,7 @@ def _warned(halt):
     """Answer the warning's countdown: wait for its right button to stop counting, then press it."""
     def counted():
         words = _text('confirm_box')
-        return 'add' in words                               # countdown shows first
+        return 'add' in words                               # countdown "( 5 )" ... "( 1 )" comes first
 
     return bool(_until(counted, COUNTDOWN_S, halt)) and _click(layout()['confirm'])
 
@@ -394,7 +396,7 @@ def craft(name, halt):
     def answer():
         if crafted_seen(name):
             return 'crafted'
-        said = [t for t in _messages() if not game.fuzzy_has(t, 'everything')]    # skip the older Add Everything message
+        said = [t for t in _messages() if not game.fuzzy_has(t, 'everything')]    # Add Everything's is older
         return ('crafted' if any(game.fuzzy_has(t, 'crafted') for t in said) else 'not enough') if said else None
     got = _until(answer, SAY_S, halt)
     if got == 'crafted':
@@ -441,7 +443,7 @@ def auto_start(halt, item='Heavenly Potion', say=print):
         say('WARN add_all_unconfirmed item="%s"' % item)
     step('add_all')
     short = short_lines()
-    if short:                                               # Add Everything fills them: press it again
+    if short:                                               # Add Everything by hand fills them: pressed again
         say('WARN recipe_short item="%s" lines="%s" retry=add_all' % (item, short))
         everything(halt, say)
         short = short_lines()
@@ -469,7 +471,7 @@ def auto_back(halt, item='Heavenly Potion', say=print):
 
 
 def _tick(halt):
-    """Tick Don't show again. Checked by sight: a missed click leaves the box as it was."""
+    """Tick Don't show again, checked by sight: a click the game missed leaves the box as it was."""
     grab = lambda: game.grab([int(v) for v in layout()['dont_show_box']])
     before = grab()
 
@@ -488,7 +490,8 @@ def _tick(halt):
 
 
 def everything(halt, say=print):
-    """Add Everything, answering each warning. True once done with no warning left up."""
+    """Add Everything, answering each warning (its own with Don't show again ticked; any "will be consumed" one too).
+    True once done, no warning left up."""
     if halt() or not _click(layout()['everything']):
         return False
     done = lambda: any(game.fuzzy_has(t, 'completed') for t in _messages())
@@ -512,7 +515,7 @@ COUNT = re.compile(r'\(?\s*(\d+)\s*/\s*(\d+)\s*\)?')
 
 
 def recipe_lines(rows):
-    """(name, have, need) per Recipe panel line. Names and counts come as separate OCR rows; pair them by height."""
+    """(name, have, need) per Recipe panel line; OCR gives the name and its ( have / need ) as rows at one height."""
     counts, names = [], []
     for text, _, y in rows:
         m = COUNT.search(text.replace(',', '').replace('.', ''))
@@ -558,7 +561,7 @@ def crafted_name():
 
 
 def crafted_seen(name='Heavenly Potion'):
-    """Is a "Potion Crafted" toast for `name` up? Cheap: OCR runs only when its blue shows."""
+    """Is a bottom-right "Potion Crafted" for `name` up? Cheap: OCR only when its blue shows."""
     global _seen
     box = [int(v) for v in layout()['toasts']]
     img = game.grab(box)
@@ -573,7 +576,7 @@ def crafted_seen(name='Heavenly Potion'):
         return _seen[1]
     top, bottom = max(0, rows[0] - 20), min(img.shape[0], rows[-1] + 20)
     crop = img[top:bottom]
-    if crop.shape[0] < 400:                                 # small line: upscale for OCR
+    if crop.shape[0] < 400:                                 # small lower line: upscale
         crop = np.asarray(Image.fromarray(crop).resize((crop.shape[1] * 2, crop.shape[0] * 2), Image.LANCZOS))
     text = selector.squash(' '.join(t for t, _, _ in _ocr(crop)))
     want = selector.squash(base(name))

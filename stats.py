@@ -16,8 +16,8 @@ FIELD = re.compile(r'(\w+)=(?:"([^"]*)"|(\S+))')
 HISTORY = os.path.join(game.APP_DIR, 'stats.jsonl')
 VIEWS = ('Last run', 'Last hour', 'Today', 'Last 7 days', 'Last 30 days', 'All time', 'Custom')
 BOSS_NAMES = {'Boss': 'Sinister S.'}
-BIOMES = ()                     # biome names shown in the window
-KNOWN = set()                   # every real biome name (others are misreads)
+BIOMES = ()                     # shown biome names, set by the app
+KNOWN = set()                   # every real biome name (others are bad log reads), set by the app
 MERCHANTS = ('Mari', 'Jester', 'Rin')
 ITEMS = ('Biome Randomizer', 'Strange Controller')
 
@@ -29,6 +29,8 @@ def read_points():
         return None
     x, y, _, h = game.client_rect(w)
     img = game.grab((x, int(y + h * 0.88), int(x + h * 0.21), int(y + h * 0.935)))
+    if img.size == 0:                               # Roblox minimised
+        return None
     return parse(merchant.read_lines(cv2.resize(img, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)))
 
 
@@ -51,6 +53,21 @@ def _int(v, default=1):
         return int(v)
     except (TypeError, ValueError):
         return default
+
+
+def readings_for(tag, msg):
+    """Fish points readings a log line carries (the sell step reads them before and after selling)."""
+    event, _, rest = str(msg).partition(' ')
+    if event != 'sell_points':
+        return []
+    f = {m.group(1): m.group(3) for m in FIELD.finditer(rest)}
+    out = []
+    for k in ('before', 'after'):
+        try:
+            out.append(int(float(f.get(k))))
+        except (TypeError, ValueError):
+            pass
+    return out
 
 
 def counts_for(tag, msg):
@@ -100,7 +117,7 @@ def counts_for(tag, msg):
 
 class Stats:
     """One run. Points spent between two reads (Lucky Potions) don't lower the rate."""
-    # a sell and a buy in one gap cancel out; read more often if needed
+    # ponytail: a sell and buy in one read gap cancel out; read more often if needed
 
     def __init__(self, now):
         self.start, self.counts = now, collections.Counter()
@@ -176,14 +193,20 @@ def span(view, now=None, custom=None):
 
 
 def total(records, since, until):
-    """Counts and running time of the records ending in [since, until]."""
+    """Counts and running time inside [since, until]: a record reaching over an edge counts for its part inside, so
+    "Last hour" is the last 60 minutes (records are saved every 10)."""
     c = collections.Counter()
-    secs = 0
+    secs = 0.0
     for r in records:
-        if since <= r.get('t', 0) <= until:
-            secs += r.get('s', 0)
-            c.update(r.get('c', {}))
-    return {'s': secs, 'c': dict(c), 'reading': False}
+        t, s = r.get('t', 0), max(r.get('s', 0), 0)
+        inside = min(t, until) - max(t - s, since)
+        if (inside <= 0) if s else not since <= t <= until:
+            continue
+        part = inside / s if s else 1.0
+        secs += s * part
+        for k, v in r.get('c', {}).items():
+            c[k] += v * part
+    return {'s': round(secs), 'c': {k: round(v) for k, v in c.items() if round(v)}, 'reading': False}
 
 
 def custom_span(a, b):
@@ -261,6 +284,8 @@ def demo():
     assert c['Used: Biome Randomizer'] == 1, c
     assert s.points(1000) == 0 and s.points(1500) == 500 and s.points(1200) == -300
     assert c['Fish points gained'] == 500 and c['Fish points spent'] == 300
+    assert readings_for('fishing', 'sell_points before=1200.0 after=1250.0 sell_alls=1') == [1200, 1250]
+    assert readings_for('fishing', 'sell_points before=None after=1250.0 sell_alls=1') == [1250] and readings_for('fishing', 'catch n=1') == []
     rec = s.pending(1800.0, wall=1_800_000_000)
     assert rec['s'] == 1800 and rec['c']['Fish caught'] == 2
     s.saved = (1800.0, collections.Counter(s.counts))
@@ -282,7 +307,9 @@ def demo():
     assert 'fish_caught=3' in line(s.summary(1900.0))
     old = [{'t': 5, 's': 60, 'c': {'Fish caught': 1}, 'run': 1}, {'t': 9, 's': 60, 'c': {'Fish caught': 2}, 'run': 7},
            {'t': 10, 's': 30, 'c': {'Fish caught': 3}, 'run': 7}]
-    assert total(last_run(old), 0, 99)['c']['Fish caught'] == 5 and last_run([]) == []
+    assert total(last_run(old), -1e9, 99)['c']['Fish caught'] == 5 and last_run([]) == []
+    hour = total([{'t': now, 's': 5400, 'c': {'Fish caught': 155}}], now - 3600, now)     # 1h30m saved as one record
+    assert hour['s'] == 3600 and hour['c']['Fish caught'] == 103, hour                       # last 60 minutes
     a, b = custom_span('2026-11-01', '2026-11-01')
     assert b - a == 86400 and custom_span('2026-11-02', '2026-11-01') is None and custom_span('x', 'y') is None
     print('stats ok')

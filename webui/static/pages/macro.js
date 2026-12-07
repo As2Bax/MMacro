@@ -1,5 +1,7 @@
-// Macro and core: the tk settings card, every control kept. ask() and below() are shared with the Accounts page.
+// Macro and core settings card. ask() and below() are shared with the Accounts page.
 import { h, card, row, toggle, switchEl, text, select, when, sub, button, kbd, roll, enter, swap, api, toast, modal, S, META } from '../app.js';
+
+import background from './background.js';
 
 const LO = 0.4, HI = 4.0;
 const MARKS = [[0.4, 'Potato'], [1.0, ''], [1.4, ''], [4.0, 'Max']];
@@ -110,8 +112,8 @@ function profiles() {
     if (got) toast(`${name} switches set`);
   });
   return card({ title: 'Profiles', cls: 'wide' },
-    row('Quick switch', 'Each keeps Anti-AFK, reconnect and merchant detection on. Idle turns Fishing, Eden, merchant buying and ' +
-      'Auto SC + BR off, so it runs while you use your PC. Fishing or Eden turns that one on and the other off. Nothing else changes',
+    row('Quick switch', 'Idle turns everything off except Anti-AFK, so you are never kicked for being away (it plays nothing). ' +
+      'Fishing or Eden keeps Anti-AFK, reconnect and merchant detection on and turns that one on and the other off',
       sub(h('div', { class: 'line' }, preset('Idle'), preset('Fishing'), preset('Eden')))),
     row('Profile', 'Keep a set of settings for each way you run it, like Idle, Fishing or Eden',
       sub(h('div', { class: 'line' }, pick, button('Load', load), button('Save as', saveAs), button('Delete', del)))));
@@ -148,7 +150,7 @@ export default {
         'Past Fast only the mouse gets quicker', speedRow()),
       toggle('multi_on', 'Multi-account mode', 'Run alt accounts next to your main one'));
 
-    root.append(profiles(), stay, auras, more);
+    root.append(background.build(), profiles(), stay, auras, more);
   },
 
   tick(s) {
@@ -168,5 +170,6 @@ export default {
       el.paint();
     } else if (!el.speed._painted) { el.paint(); }
     el.speed._painted = true;
+    background.tick(s);
   },
 };

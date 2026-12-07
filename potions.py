@@ -43,7 +43,7 @@ def use(name, want, halt, say):
         if not halt():
             say('potion_not_found potion="%s"' % name)
         return 0
-    assert game._searched == name.lower(), (game._searched, name)       # only spends what was searched
+    assert game._searched == name.lower(), (game._searched, name)       # Use only ever spends what was searched
     n = max(0, min(want, MAX_USES))
     used, chunk, ours = 0, n, False
     while used < n and chunk and not halt():        # all at once; a refused amount is halved

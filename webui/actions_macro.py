@@ -1,4 +1,4 @@
-"""Buttons for the Macro, core and Accounts pages. Run on the Tk thread."""
+"""Buttons on the Macro and core and Accounts pages. Each runs on the Tk thread with (app, args)."""
 import threading
 
 from webui.settings import CTRL, mod
@@ -7,8 +7,8 @@ COOKIE_MAX = 8192
 
 
 def clip_keys_capture(app, args):
-    """Tk key box: the next key pressed becomes the clip key."""
-    if app.running:  # skip our own keys
+    """The tk key box: the next key combo pressed becomes the clip key."""
+    if app.running:                     # would catch our own keys
         raise ValueError('Stop the macro first, then set the clip key')
     app._set_clip_keys()
     return 'press it now'
@@ -28,7 +28,7 @@ def _job(app):
 
 
 def add_alt(app, args):
-    """Add an account from a cookie. The cookie is never logged or returned."""
+    """As the tk Add window: the cookie goes straight to multi_accounts.add, never into a log or an answer."""
     cookie = args.get('cookie')
     if not isinstance(cookie, str) or not cookie.strip():
         raise ValueError('paste the cookie first')
@@ -62,19 +62,46 @@ def alt_on(app, args):
     if not isinstance(args.get('on'), bool):
         raise ValueError('on is true or false')
     app._alt_on(a, args['on'])
-    app._reload_alts()
+    app._reload_alts()                  # tk rows follow the file
     return args['on']
 
 
+def alt_window(app, args):
+    """Window 1 is this Windows account, window 2 the other account's window."""
+    m, a, w = mod(app), _alt(app, args), args.get('window')
+    if type(w) is not int or w not in (1, 2):
+        raise ValueError('window is 1 or 2')
+    if w == 2 and (a.get('main') or str(a.get('user_id')) == m.multi_accounts.MAIN['uid']):
+        raise ValueError('your main account stays in window 1')
+    a['window'] = w
+    m.multi_accounts.save(app.alts)
+    app._reload_alts()
+    return w
+
+
+def alts_split(app, args):
+    """Spreads the alts that are on over the windows, Accounts per window in each."""
+    import bg_split
+    m = mod(app)
+    per = m.game.load_settings().get('bg_per_window')
+    per = max(1, min(20, per)) if type(per) is int else 4
+    for a in app.alts:                              # the main stays in window 1 and counts as one of its accounts
+        a['main'] = bool(a.get('main')) or str(a.get('user_id')) == m.multi_accounts.MAIN['uid']
+    bg_split.split(app.alts, per)
+    m.multi_accounts.save(app.alts)
+    app._reload_alts()
+    return per
+
+
 def remove_alt(app, args):
-    """Remove an account."""
+    """The page asked first, as the tk Remove did."""
     mod(app).multi_accounts.remove(_alt(app, args).get('user_id'))
     app._reload_alts()
     return True
 
 
 def alt_up(app, args):
-    """Move an account one place earlier in start order."""
+    """One place earlier: alts start in list order, and with Spares the last ones wait."""
     a = _alt(app, args)
     i = app.alts.index(a)
     if i:
@@ -86,7 +113,7 @@ def alt_up(app, args):
 
 
 def alt_link(app, args):
-    """Alt's own server link. Empty = the main's server. Never sent back to the page."""
+    """This alt's own server link; empty = the main's server. Saved, never sent back to the page."""
     m, a, link = mod(app), _alt(app, args), args.get('link')
     if not isinstance(link, str) or len(link) > 600 or CTRL.search(link):
         raise ValueError('needs a link up to 600 characters')
@@ -100,7 +127,7 @@ def alt_link(app, args):
 
 
 def import_alts(app, args):
-    app._import_alts()  # runs on its own thread
+    app._import_alts()                  # its own thread; the result comes back as a notice
     return 'started'
 
 
@@ -123,6 +150,8 @@ ACTIONS = {
     'clip_keys_capture': clip_keys_capture,
     'add_alt': add_alt,
     'alt_on': alt_on,
+    'alt_window': alt_window,
+    'alts_split': alts_split,
     'remove_alt': remove_alt,
     'alt_up': alt_up,
     'alt_link': alt_link,

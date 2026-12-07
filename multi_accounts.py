@@ -1,3 +1,5 @@
+# Ported from M.J.JARAM (https://github.com/ManasAarohi1/M.J.JARAM) by Jirach1, Cresqnt and Manas.
+# Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
 """Several Roblox accounts at once: saved sign-ins, launch into one server, keep them running."""
 import base64
 import ctypes
@@ -8,6 +10,7 @@ import random
 import re
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -24,14 +27,14 @@ STAGGER_S = 8.0          # between launches
 RETRY_S = 60.0           # after a failed launch
 POLL_S = 5.0
 JOIN_S = 360.0           # open this long and never in the server: start it again
-RUN = {}                 # user_id -> the clients we started
-RESTARTS = {}            # user_id -> times started again in this run
-RUN_PATH = os.path.join(game.APP_DIR, 'alts_running.json')     # keeps RUN when the macro restarts (no sign-ins here)
-PAUSE_PATH = os.path.join(game.APP_DIR, 'alts_paused')         # file exists = alt manager paused, even after a restart
+RUN = {}                 # user_id -> {'pid', 'log', 'pos', 'at', 'in'}: clients we launched
+RESTARTS = {}            # user_id -> times keep() started it again, this macro run
+RUN_PATH = os.path.join(game.APP_DIR, 'alts_running.json')     # RUN across macro restarts, no cookies
+PAUSE_PATH = os.path.join(game.APP_DIR, 'alts_paused')         # there = alt manager paused, across restarts
 PAUSED = os.path.exists(PAUSE_PATH)
-STREAK = {}              # user_id -> starts in a row that never got into the game
-KEPT = ('priority', 'last_once', 'bad', 'cap')     # per-account settings saved with the account
-MARK = '796379'          # marks our alt clients, to find leftovers
+STREAK = {}              # user_id -> restarts in a row without getting into the game (captcha-lock count)
+KEPT = ('priority', 'last_once', 'bad', 'cap')     # per-account launch fields saved with the account
+MARK = '796379'          # browsertrackerid start: our alt clients, for orphan cleanup
 _mutex = None
 _launching = threading.Lock()
 
@@ -43,7 +46,7 @@ class _Blob(ctypes.Structure):
 def _dpapi(data, enc):
     f = ctypes.windll.crypt32.CryptProtectData if enc else ctypes.windll.crypt32.CryptUnprotectData
     src, out = _Blob(len(data), ctypes.cast(ctypes.create_string_buffer(data, len(data)), ctypes.POINTER(ctypes.c_char))), _Blob()
-    if not f(ctypes.byref(src), None, None, None, None, 0x1, ctypes.byref(out)):    # no popups
+    if not f(ctypes.byref(src), None, None, None, None, 0x1, ctypes.byref(out)):    # UI_FORBIDDEN
         raise OSError('Windows could not %s a saved sign-in' % ('lock' if enc else 'unlock'))
     try:
         return ctypes.string_at(out.p, out.n)
@@ -57,11 +60,11 @@ def lock(cookie):
 
 def unlock(text):
     if not (text or '').startswith('dpapi:'):
-        return ''            # plain text is never trusted
+        return ''            # never trust a plain one on disk
     try:
         return _dpapi(base64.b64decode(text[6:]), False).decode()
     except (OSError, ValueError):
-        return ''            # other Windows user or PC: sign in again
+        return ''            # other Windows user / PC: sign in again
 
 
 def clean_cookie(value):
@@ -71,7 +74,7 @@ def clean_cookie(value):
     if i != -1:
         s = s[i + len('roblosecurity='):]
     s = re.sub(r'\s+', '', s.split(';', 1)[0]).strip('"\'')
-    return s if re.fullmatch(r'[!-~]+', s) else ''      # valid or nothing
+    return s if re.fullmatch(r'[!-~]+', s) else ''      # header-safe or nothing
 
 
 def load():
@@ -87,8 +90,8 @@ def save(accounts):
     os.makedirs(os.path.dirname(PATH), exist_ok=True)
     rows = [{'name': a.get('name', ''), 'user_id': str(a.get('user_id', '')), 'cookie': lock(a['cookie']) if a.get('cookie') else '',
              'main': bool(a.get('main')), 'on': bool(a.get('on', True)), **({'link': a['link']} if a.get('link') else {}),
-             **{k: a[k] for k in KEPT if a.get(k)}}
-            for a in accounts]
+             **({'window': 2} if a.get('window') == 2 else {}), **{k: a[k] for k in KEPT if a.get(k)}}
+            for a in accounts if not a.get('lent')]         # lent ones are another Windows account's
     tmp = PATH + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(rows, f, indent=1)
@@ -110,14 +113,14 @@ def _http(url, cookie=None, body=None, csrf=''):
         r = urllib.request.urlopen(req, timeout=15)
     except urllib.error.HTTPError as e:
         r = e
-    except ValueError:                                     # bad characters: the message would show the cookie
+    except ValueError:                                     # bad header text: its message holds the cookie
         raise OSError('that sign-in has a bad character, add the account again') from None
     except (OSError, http.client.HTTPException) as e:
         raise OSError('Roblox did not answer (%s)' % type(e).__name__) from None
     with r:
         try:
             raw = r.read()
-        except (OSError, http.client.HTTPException) as e:      # cut-off answer: a failed reply
+        except (OSError, http.client.HTTPException) as e:      # cut-off answer: not OSError, would end keep()
             raise OSError('Roblox did not answer (%s)' % type(e).__name__) from None
         fresh = cookie
         for c in r.headers.get_all('Set-Cookie') or []:
@@ -298,7 +301,7 @@ def restore_run():
     for uid, r in (rows.items() if isinstance(rows, dict) else ()):
         try:
             p = psutil.Process(int(r['pid']))
-            if p.name().lower() == PLAYER and abs(p.create_time() - float(r['at'])) <= 1:
+            if p.name().lower() == PLAYER and abs(p.create_time() - float(r['at'])) <= 1 and game.mine(p.pid):
                 RUN[str(uid)] = {'pid': int(r['pid']), 'log': r.get('log'), 'pos': int(r.get('pos') or 0), 'at': float(r['at']),
                                  'in': bool(r.get('in', True))}
         except (psutil.Error, KeyError, TypeError, ValueError, AttributeError):
@@ -323,20 +326,31 @@ def launch(account, link_or_place, job=''):
         return _launch(account, link_or_place, uid, job)
 
 
+BLOCKED = ('a Roblox opened before MMacro is in the way, so only one can open at a time: use Fix next to '
+           'Multi-instance on the Accounts page, then start the alts again')
+
+
+def where(e):
+    """'file:line function' where an error came from: never its text, which may hold a ticket."""
+    tb = traceback.extract_tb(e.__traceback__)
+    return '%s:%d %s' % (os.path.basename(tb[-1].filename), tb[-1].lineno, tb[-1].name) if tb else '?'
+
+
 def _launch(account, link_or_place, uid, job=''):
+    if not hold_mutex():                # a new client would close the one before it
+        raise OSError(BLOCKED)
     place, code = target(link_or_place, account.get('cookie'))
     uri = player_uri(ticket(account), place, code, job)
-    hold_mutex()
     before, t0 = set(_players()), time.time()
     mark = 'browsertrackerid:' + uri.split('browsertrackerid:')[1].split('+')[0]
     try:
         os.startfile(uri)
     except OSError:
-        raise OSError('Roblox is not installed or would not start') from None     # the text would show the sign-in ticket
-    pid = _new_pid(before, t0, mark)    # does not stop early: stopping mid-wait would leave an untracked client
+        raise OSError('Roblox is not installed or would not start') from None     # the error text holds the ticket
+    pid = _new_pid(before, t0, mark)    # ponytail: ignores halt, stopping mid-wait would leave an untracked client
     if not pid:
         raise OSError('%s: no Roblox window came up' % account.get('name'))
-    at = _players().get(pid, t0)        # when it started: used to find its log and spot a reused pid
+    at = _players().get(pid, t0)        # client start: claim_log, and lost()/kill() spot a reused pid
     RUN[uid] = {'pid': pid, 'log': claim_log(at), 'pos': 0, 'at': at, 'in': False}
     save_run()
     return pid
@@ -344,6 +358,30 @@ def _launch(account, link_or_place, uid, job=''):
 
 def account_of(pid):
     return next((uid for uid, r in RUN.items() if r['pid'] == pid), None)
+
+
+MAIN = {'uid': None}                # the account the main Roblox joined as, from its log
+_JOIN_USER = re.compile(rb'game_join_loadtime.*?userid:(\d+)')
+_users = {}                         # log path -> [bytes read, user id]
+
+
+def log_user(path):
+    """The account a client log last joined a game as, or None. Reads only what was added since the last call."""
+    if not path:
+        return None
+    seen = _users.setdefault(path, [0, None])
+    start = max(0, seen[0] - 300)                   # a join line cut by the last read
+    try:
+        with open(path, 'rb') as f:
+            f.seek(start)
+            data = f.read()
+    except OSError:
+        return seen[1]
+    seen[0] = start + len(data)
+    ids = _JOIN_USER.findall(data)
+    if ids:
+        seen[1] = ids[-1].decode()
+    return seen[1]
 
 
 def lost(run, join_s=None):
@@ -408,7 +446,7 @@ def stale(run, cfg, now=None):
     return None
 
 
-CAP_WHY = ('never got into the server', 'no game status')     # count toward the 'may need a captcha' flag
+CAP_WHY = ('never got into the server', 'no game status')     # count toward the captcha-lock flag
 
 
 def public(link):
@@ -459,13 +497,16 @@ def kill(uid):
             pass
 
 
-def keep(accounts, link, halt, say=print, limit=4, stagger=None, spares=False, max_age_h=0, exempt=set):
+def keep(accounts, link, halt, say=print, limit=4, stagger=None, spares=False, max_age_h=0, exempt=set,
+         main_id=lambda: None):
     """Thread body: keep every 'on' account in the server, main first then by priority, at most `limit` clients.
     spares: running ones keep their place, one that will not start gives its place to the next, and a spare
     taking over from a restarted alt joins that alt's own server.
     max_age_h: a client open this many hours is started again (0 = never).
-    Launch, idle and server limits come from the Accounts page settings."""
+    Launch, idle and server limits come from the Accounts page (config.json).
+    main_id(): the account the main Roblox is signed in to; never started as an alt (it would kick the main)."""
     failed, over, rest, hand, first = {}, set(), set(), [], True
+    told = set()
     stagger = STAGGER_S if stagger is None else stagger
     hold_mutex()
     while not halt():
@@ -473,8 +514,17 @@ def keep(accounts, link, halt, say=print, limit=4, stagger=None, spares=False, m
             _nap(halt, POLL_S)
             continue
         cfg = game.load_settings()
-        on = order([a for a in accounts if a.get('on') and a.get('cookie') and not (a.get('bad') or a.get('cap'))])
+        on = order([a for a in accounts if a.get('on') and a.get('cookie') and not (a.get('bad') or a.get('cap') or a.get('away'))])
         by = {str(a['user_id']): a for a in accounts}
+        mid = MAIN['uid'] = main_id()
+        if mid in by:
+            on = [a for a in on if str(a['user_id']) != mid]
+            if mid not in told:
+                told.add(mid)
+                say('%s is the account your main Roblox is signed in to, so it is not started as an alt. Remove it '
+                    'from Alts, or sign Roblox in to another account for your main' % by[mid].get('name', mid))
+            if mid in RUN:
+                kill(mid)
 
         def pick():
             pool, now = on, time.time()
@@ -485,7 +535,9 @@ def keep(accounts, link, halt, say=print, limit=4, stagger=None, spares=False, m
             return [u for u in ids if u in free] + [u for u in ids if u not in free][:max(0, int(limit))]
         want, servers = pick(), {}
         for uid in list(RUN):
-            run, a = RUN[uid], by.get(uid, {})
+            run, a = RUN.get(uid), by.get(uid, {})
+            if run is None:                 # closed meanwhile (an alt fishing rejoin): started again next pass
+                continue
             name = a.get('name', uid)
             why = (run.pop('gone', None) or lost(run, cfg.get('multi_join_s', JOIN_S))) if uid in want else 'not wanted'
             why = why or stale(run, cfg)
@@ -519,7 +571,7 @@ def keep(accounts, link, halt, say=print, limit=4, stagger=None, spares=False, m
             uid = str(a['user_id'])
             if halt() or uid not in want or uid in RUN or a.get('cap') or time.time() < failed.get(uid, 0):
                 continue
-            if first and cfg.get('multi_first_s'):      # a wait before the first launch
+            if first and cfg.get('multi_first_s'):
                 _nap(halt, float(cfg['multi_first_s']))
                 if halt():
                     break
@@ -545,7 +597,7 @@ def keep(accounts, link, halt, say=print, limit=4, stagger=None, spares=False, m
                 say(str(e))
                 failed[uid] = time.time() + RETRY_S
             except Exception as e:                      # type only: the text may hold a ticket
-                say('%s: could not start (%s)' % (a['name'], type(e).__name__))
+                say('%s: could not start (%s at %s)' % (a['name'], type(e).__name__, where(e)))
                 failed[uid] = time.time() + RETRY_S
             if a['cookie'] != old:
                 try:
@@ -559,14 +611,14 @@ def keep(accounts, link, halt, say=print, limit=4, stagger=None, spares=False, m
 
 
 def gate(uid, cfg, halt):
-    """Wait for this alt to join a server before the next launch, up to the gate time in settings."""
+    """Wait for this alt's log to show it joined before the next launch (multi_gate, up to multi_gate_s)."""
     if not cfg.get('multi_gate', True):
         return
     end = time.monotonic() + float(cfg.get('multi_gate_s') or 120)
     while uid in RUN and not RUN[uid].get('in', True) and time.monotonic() < end and not halt():
         why = lost(RUN[uid], cfg.get('multi_join_s', JOIN_S))
         if why:
-            RUN[uid]['gone'] = why          # the keeper acts on it next
+            RUN[uid]['gone'] = why          # keep() acts on it next
             return
         time.sleep(1.0)
 

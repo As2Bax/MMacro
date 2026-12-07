@@ -218,17 +218,20 @@ def status(lines):
 
 
 def close(lines=()):
-    """Click its X, moved by how far the title sits from its usual spot."""
+    """Click its X, shifted by the title's offset. Repeat while it is up (a slow PC can miss a click), so it
+    never sits over fishing."""
     b = points.box('biomeSelectorCloseButton')
     if b is None:
         return
     x, y = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
-    title = [l for l in lines if game.fuzzy_same(l[0], 'biome selector')]
-    if title and abs(title[0][2] - y) < (b[3] - b[1]) * 1.5:
-        aim(x, title[0][2])
-    else:
-        game.click(x, y, park=False)
-    game.paced(0.3)
+    for _ in range(3):
+        title = [l for l in lines if game.fuzzy_same(l[0], 'biome selector')]
+        # the window bobs: follow the title as last read, plus drift since
+        aim(x, title[0][2] if title and abs(title[0][2] - y) < (b[3] - b[1]) * 1.5 else y)
+        game.held(0.6)
+        lines = read()
+        if not status(lines)[0]:
+            return
 
 
 def shut():
@@ -261,6 +264,8 @@ def scroll(at, notches):
 def use(biome, halt, say):
     """Select `biome` (a DRIVES key); returns (outcome, seconds left or None)."""
     drive = DRIVES[biome]
+    if shut():                                          # left up, it covers the Inventory's results
+        say('WARN selector_left_open action=close')
     if not merchant.use_item(TERM, halt, say):
         return ('stopped' if halt() else 'no selector'), None
     lines, state, wait = [], None, None
@@ -333,7 +338,7 @@ def use(biome, halt, say):
         return 'stopped', None
     left = (lx + lw * 0.15, lx + lw * 0.49)
     ok, named = None, []
-    for _ in range(3):                                      # slower when the game lags
+    for _ in range(3):                                      # slower when Roblox lags
         if not merchant.nap(CONFIRM_S, halt):
             shut()
             return 'stopped', None

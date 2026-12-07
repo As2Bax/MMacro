@@ -1,4 +1,4 @@
-"""Accounts page buttons. Each takes (app, args)."""
+"""Accounts page buttons for multi_windows. Each runs on the Tk thread with (app, args)."""
 import threading
 
 import multi_tools
@@ -11,7 +11,7 @@ def _bg(fn, *a):
 
 
 def _tell(app, text, ok=True):
-    """Show a toast message from a background thread."""
+    """A toast from a worker thread, shown on the Tk thread."""
     m = mod(app)
     app._set(call=lambda: app.notice(text, m.GOOD if ok else m.DIM))
 
@@ -24,7 +24,7 @@ def _os(fn, *a):
 
 
 def afk_test(app, args):
-    """Run one Anti-AFK action now, on one alt or all alts, using their own settings."""
+    """One Anti-AFK action now, in one alt (user_id) or every alt, with their own settings."""
     uid = args.get('user_id')
     runs = mw.multi_accounts.RUN
     pids = [runs[uid]['pid']] if uid in runs else [] if uid else [r['pid'] for r in list(runs.values())]

@@ -1,4 +1,4 @@
-"""Items page and dashboard: Chalice boost now, next Quest Board visit."""
+"""Items page and dashboard: the Chalice boost now (biomes in it, total bonus, time left), the next Quest Board visit."""
 import time
 
 from webui.settings import mod

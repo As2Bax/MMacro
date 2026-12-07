@@ -20,10 +20,10 @@ START_S = 10.0
 STILL_S = 1.0            # backs still = curtain gone
 FLIP_S = 3.0             # else the click was lost
 SETTLE_S = 2.5
-SHOWN_S = 0.6            # a turn takes 0.6 s
-FADE_S = 0.65            # ... and the white flash over a turned card fades with it
-READ_S = 1.0             # the white flash can still be fading
-BLANK_S = 4.0            # picture not loaded yet: wait this long
+SHOWN_S = 0.6
+FADE_S = 0.65            # the white flash fades with it
+READ_S = 1.0             # flash can still fade at 0.75 s, gone by ~0.8 s
+BLANK_S = 4.0            # picture not loaded yet (new account)
 TURN_S = 8.0
 END_S = 10.0
 GAME_S = 300.0           # a good game takes ~90 s
@@ -112,7 +112,7 @@ def _moved(a, b):
 
 
 def _off(a, b):
-    """Like _moved, best of a one-pixel slide either way."""
+    """Like _moved, best of a pixel's slide either way (cards sit at fractions of a pixel)."""
     h, w = a.shape[:2]
     return min(_moved(a[max(0, y):h + min(0, y), max(0, x):w + min(0, x)],
                       b[max(0, -y):h + min(0, -y), max(0, -x):w + min(0, -x)]) for y in (-1, 0, 1) for x in (-1, 0, 1))
@@ -124,7 +124,7 @@ def _near(a, b, limit):
 
 
 def _same(a, b):
-    if cv2.absdiff(a[4::8, 4::8], b[4::8, 4::8]).mean() > 20:      # plainly different
+    if cv2.absdiff(a[4::8, 4::8], b[4::8, 4::8]).mean() > 20:
         return False
     cut = int(SIZE * LABEL)
     return _off(a[:cut], b[:cut]) < SAME and _off(a[cut:], b[cut:]) < SAME
@@ -371,7 +371,8 @@ class Board:
         return None
 
     def read(self, i, face, opened=None):
-        """Colour, amount and reward of a face-up card once its flash fades. Returns its look, or None."""
+        """Colour, amount and known reward of a face up card once its white flash has faded: looks 0.1 s apart until
+        two agree, longer while its picture hasn't loaded. Its final look, or None."""
         while opened is not None and time.monotonic() < opened + FADE_S:
             if not self.wait(0.05):
                 return None
@@ -416,7 +417,8 @@ class Board:
         return None
 
     def same(self, fa, a, fb, b):
-        """Same reward: picture and colour first, then the amount."""
+        """Same reward: the item first (picture and colour), then the amount (as numbers if both read, else as
+        pictures). Look-alike bottles differ only in colour, so a colour that wasn't read is taken from the pictures."""
         ka, kb = self.names.get(a), self.names.get(b)
         ta, tb = self.tints.get(a), self.tints.get(b)
         if _blank(fa) or _blank(fb):
@@ -458,7 +460,7 @@ class Board:
         known = [k for k in self.faces if k not in self.done | self.dead]
         pairs = [(i, j) for i in known for j in known
                  if i < j and self.alike(i, j) and not self.useless(self.faces[i], i)]
-        # a wrong pair can end the game early: sure pairs (one known reward) first, then the biggest
+        # a wrong pair can end the game: sure pairs (one known reward) first, then the biggest
         pair = max(pairs, key=lambda p: (self.names.get(p[0]) is not None and self.names.get(p[0]) == self.names.get(p[1]),
                                          self.amounts.get(p[0]) or self.amounts.get(p[1]) or 0), default=None)
         fresh = [k for k in range(CARDS) if k not in self.faces and k not in self.done | self.dead]
@@ -474,7 +476,7 @@ class Board:
                 if not self.dead or self.retried:
                     self.say('WARN turn_failed why=no_cards_left dead=%d' % len(self.dead))
                     return False
-                self.dead, self.retried = set(), True       # retry cards that wouldn't turn
+                self.dead, self.retried = set(), True
                 return True
             a = fresh[0] if fresh else known[0]
             fa = self.flip(a)

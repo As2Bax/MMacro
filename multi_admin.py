@@ -1,4 +1,6 @@
-"""Multi-account admin: notes, groups, pings, bulk actions, clean up, backups, Account Manager import."""
+# Ported from M.J.JARAM (https://github.com/ManasAarohi1/M.J.JARAM) by Jirach1, Cresqnt and Manas.
+# Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
+"""Multi-account admin (from M.J.JARAM): notes, groups, pings, bulk actions, clean up, backups, Account Manager import."""
 import json
 import os
 import re
@@ -15,7 +17,7 @@ import multi_tools
 
 PATH = os.path.join(game.APP_DIR, 'alts_admin.json')     # user_id -> note, group, ping, exempt, bad, launched, active
 BACKUPS = os.path.join(game.APP_DIR, 'backups')
-KEEP = 30                       # backups kept
+KEEP = 30
 DAY_S = 86400
 FILE_MAX = 8 << 20              # a file inside a backup
 FLAGS = ('nolink', 'bad', 'off')
@@ -122,9 +124,9 @@ def show(uids, on):
         for hwnd in hwnds:
             if not u32.IsWindow(hwnd):
                 continue
-            u32.ShowWindow(hwnd, 5 if on else 0)            # show / hide
+            u32.ShowWindow(hwnd, 5 if on else 0)            # SW_SHOW / SW_HIDE
             if on and u32.IsIconic(hwnd):
-                u32.ShowWindow(hwnd, 9)                     # restore
+                u32.ShowWindow(hwnd, 9)                     # SW_RESTORE
             n += 1
         if not on and hwnds:
             HIDDEN[uid] = hwnds
@@ -133,9 +135,11 @@ def show(uids, on):
 
 # ------------------------------------------------------------------ bulk
 def start(app, uids, link, restart=False, say=print):
-    """Start (or close then start) these alts one after another on a thread, as the keeper would."""
+    """Start (or close then start) these alts one after another on a thread, as keep() would."""
     accounts = {str(a.get('user_id')): a for a in app.alts}
     gap = max(2, int(game.load_settings().get('multi_stagger', multi_accounts.STAGGER_S)))
+    import multi_sol
+    multi_sol.play_watch(app)                   # alts started before Start need Play clicked too
 
     def run():
         done = 0
@@ -157,7 +161,7 @@ def start(app, uids, link, restart=False, say=print):
                     put(uid, bad=True)
                 say(str(e))
             except Exception as e:                          # type only: the text may hold a ticket
-                say('%s: could not start (%s)' % (a.get('name'), type(e).__name__))
+                say('%s: could not start (%s at %s)' % (a.get('name'), type(e).__name__, multi_accounts.where(e)))
             if a['cookie'] != old:
                 try:
                     multi_accounts.save(app.alts)

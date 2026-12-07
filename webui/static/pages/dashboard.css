@@ -10,7 +10,7 @@
 .now-label { margin: 0; font-size: 14px; font-weight: 400; color: var(--dim); }
 .now-line { display: flex; align-items: center; gap: 12px; margin-top: 8px; min-width: 0; }
 .now-dot { width: 14px; height: 14px; border-radius: 7px; flex: none; }
-.now-name { font: 500 40px/1.2 var(--display); padding-bottom: 2px; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.now-name { font: 500 40px/1.2 var(--display); padding-bottom: 2px; letter-spacing: -.02em; min-width: 0; overflow-wrap: anywhere; text-wrap: balance; }
 .now-since { font-size: 14px; color: var(--dim); align-self: flex-end; margin-bottom: 4px; white-space: nowrap; }
 .now-state { margin-top: 12px; font-size: 13.5px; color: var(--dim); }
 .now-stats { margin: 0; display: grid; grid-auto-flow: column; grid-template-rows: auto auto; column-gap: 28px; row-gap: 4px; }

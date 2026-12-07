@@ -1,4 +1,4 @@
-"""Merchant detection: watch Roblox's local cache for a merchant's animation being used."""
+"""Merchant detection: watch rbx-storage.db for a merchant's animation being used."""
 import glob
 import os
 import re
@@ -31,7 +31,7 @@ def _changed(path):
 
 
 def db_path():
-    """This account's Roblox cache file (normal or Store version), the newest if there are several."""
+    """This account's rbx-storage.db (normal or Store Roblox), the newest if there are several."""
     found = [os.path.join(LOCAL, 'Roblox', 'rbx-storage.db')]
     store = os.path.join(glob.escape(os.path.join(LOCAL, 'Packages')), 'ROBLOXCORPORATION.ROBLOX*')
     for sub in (('LocalCache', 'Local', 'Roblox'), ('LocalState',)):
@@ -58,7 +58,7 @@ def unreadable(path):
 
 
 def _open(path):
-    """Read-only: it can never write or create anything."""
+    """Read-only, so it can't write or create a db."""
     return sqlite3.connect('file:%s?mode=ro' % pathname2url(path), uri=True, timeout=2)
 
 
@@ -69,7 +69,7 @@ def touched(since_ms, path=None):
         return []
     con = _open(path)
     try:
-        # the category part keeps this query fast
+        # +category makes sqlite use the atime index
         rows = con.execute('SELECT content, atime FROM files WHERE +category = 11 AND atime > ?', (int(since_ms),))
         out = []
         for content, atime in rows:
@@ -117,12 +117,12 @@ def xxh32(data, seed=0x00C4E564):
 
 
 def record(body):
-    """A cache record in the same format Roblox writes."""
+    """A cache record the way Roblox writes a download."""
     return (b'RBXH' + struct.pack('<II', 2, 0) + b'\x00'
             + struct.pack('<6I', 200, 0, 0, len(body), xxh32(body) if body else 0, 0) + body)
 
 
-# a valid file that is not an animation, so it fails to load
+# valid but not an animation: fails to load
 BLOCKED = record(b'MMacro: this merchant animation is blocked so every visit is seen\n')
 
 
@@ -157,7 +157,7 @@ def block(keys, path):
     try:
         for key in todo:
             k = bytes.fromhex(key)
-            # keep the old time: a newer time means Roblox read it
+            # keep its atime: a later stamp means Roblox read it
             if con.execute('UPDATE files SET content = ?, size = ? WHERE id = ? AND category = 10',
                            (BLOCKED, len(BLOCKED), k)).rowcount:
                 wrote[key] = now_read[key][0] if key in now_read else None
@@ -194,7 +194,7 @@ def unblock(keys, path):
 
 
 class Tracker:
-    """Watches for merchants that just arrived."""
+    """Watches the cache for merchants that just came."""
 
     def __init__(self, path=None, now_ms=None):
         self.path = path
@@ -212,13 +212,13 @@ class Tracker:
         return self.found
 
     def forget(self, keys):
-        """Just rewritten: the next stamp is a baseline, not a visit."""
+        """Just written, so their next stamp is a baseline, not a visit."""
         with self.lock:
             for k in keys:
                 self.file_read.pop(k, None)
 
     def poll(self, known=None, files=None):
-        """Merchants seen since the last look: a known address, or a blocked file read again."""
+        """Merchants seen since the last look, by learned address or by a blocked file read again."""
         path = self.cache()
         rows = touched(self.since, path) if path else []
         known = ADDRESSES if known is None else known

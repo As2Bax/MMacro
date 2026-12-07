@@ -1,10 +1,10 @@
-// Accounts page: pick alts and act on many at once, Account Manager import, clean up, backups.
+// Accounts page: multi_admin. Bulk actions, Account Manager import, clean up, backups.
 import { h, card, row, button, buttons, enterList, enter, swap, api, toast, S } from '../app.js';
 import { ask, cap } from './macro.js';
 
 const el = {};
 const picked = new Set();
-const open = new Set();             // rows showing their details
+const open = new Set();
 const FLAGS = [['nolink', 'No own server'], ['bad', 'Sign-in refused'], ['off', 'Turned off']];
 
 const dur = s => s >= 86400 ? `${s / 86400 | 0}d ${(s / 3600 | 0) % 24}h`

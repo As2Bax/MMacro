@@ -1,4 +1,4 @@
-"""Accounts page settings, saved in the config file."""
+"""Accounts page keys for multi_actions. store=cfg: kept in config.json, no tk var."""
 import multi_actions
 
 

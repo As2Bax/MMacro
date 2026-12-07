@@ -22,7 +22,7 @@ async function lendFocus() {     // lets the app's own dialogs come to the front
 }
 
 export const api = {
-  state: () => call('GET', '/api/state'),
+  state: page => call('GET', page === undefined ? '/api/state' : '/api/state?page=' + encodeURIComponent(page)),
   meta: () => call('GET', '/api/meta'),
   async set(key, value) {
     const j = await call('POST', '/api/set', { key, value });
@@ -118,7 +118,8 @@ export function enterList(el, items, keyOf, make) {   // keyed rows; new ones sl
     }
     return row;
   });
-  el.replaceChildren(...rows);
+  if (rows.length !== el.children.length || rows.some((r, i) => r !== el.children[i]))
+    el.replaceChildren(...rows);          // same rows in the same order: leave them, no relayout, focus kept
   for (const row of rows) if (row._new) {
     row._new = false;
     animate(row, [{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }], { duration: 260 });
@@ -464,6 +465,65 @@ export function buttons(...btns) { return h('div', { class: 'btns' }, ...btns); 
 export function kbd(k) { return h('kbd', { class: 'kc', text: k }); }
 export function dot(colour) { return h('span', { class: 'dt', style: `background:${colour}` }); }
 
+function askLink() {             // Background mode's Start with no private server link: paste it here
+  return new Promise(done => {
+    const box = h('input', { class: 'in', type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Private server link',
+      placeholder: 'https://www.roblox.com/share?code=...', value: S.settings.private_server || '' });
+    const said = h('p', { class: 'hp', 'aria-live': 'polite' });
+    const ok = h('button', { class: 'b2 yes', type: 'button', text: 'Next' });
+    const d = h('dialog', { class: 'mm-ask', 'aria-label': 'Private server link' },
+      h('h2', { text: 'Your private server link' }),
+      h('p', { text: 'Background mode opens Roblox by itself, so it needs the link to your private server: the one you send ' +
+        'friends to invite them.' }),
+      box, said,
+      h('div', { class: 'btns' }, h('button', { class: 'b2', type: 'button', text: 'Cancel', onclick: () => d.close('') }), ok));
+    const save = async () => {
+      ok.disabled = true;
+      try { await api.do('background.link', { text: box.value }); toast('Link saved', 'good'); d.close('yes'); }
+      catch (e) { said.style.color = 'var(--bad, #e66)'; said.textContent = e.message; box.select(); }
+      finally { ok.disabled = false; }
+    };
+    ok.addEventListener('click', save);
+    box.addEventListener('keydown', e => e.key === 'Enter' && save());
+    box.addEventListener('input', () => { said.textContent = ''; });
+    d.addEventListener('close', () => { d.remove(); done(d.returnValue === 'yes'); });
+    document.body.append(d);
+    d.showModal();
+    box.focus();
+  });
+}
+
+function askPassword(name) {     // Background mode's first Start: the Windows password once, checked before it is kept
+  return new Promise(done => {   // 'yes' saved, 'without' Background mode off for this Start, '' cancelled
+    const box = h('input', { class: 'in', type: 'password', autocomplete: 'off', 'aria-label': 'Password', placeholder: 'Password, not PIN' });
+    const said = h('p', { class: 'hp', 'aria-live': 'polite' });
+    const ok = h('button', { class: 'b2 yes', type: 'button', text: 'Start' });
+    const d = h('dialog', { class: 'mm-ask', 'aria-label': 'Password' },
+      h('h2', { text: 'One last thing' }),
+      h('p', { text: `Background mode opens Roblox in its own window with your Windows account (${name}). Type its password ` +
+        'once: your Microsoft account password, not your PIN.' }),
+      box, said,
+      h('p', { class: 'hp', text: "Don't know it? A parent or whoever set up this PC can help. MMacro checks it with Windows, Windows keeps it " +
+        'encrypted on this PC, and it is never sent anywhere.' }),
+      h('div', { class: 'btns' },
+        h('button', { class: 'b2', type: 'button', text: 'Cancel', onclick: () => d.close('') }),
+        h('button', { class: 'b2', type: 'button', text: 'Start without Background mode', onclick: () => d.close('without') }), ok));
+    const save = async () => {
+      ok.disabled = true; ok.textContent = 'Checking with Windows...'; said.textContent = '';
+      try { await api.do('background.password', { which: 'first', text: box.value }); d.close('yes'); }
+      catch (e) { said.style.color = 'var(--bad, #e66)'; said.textContent = e.message; box.select(); }
+      finally { ok.disabled = false; ok.textContent = 'Start'; }
+    };
+    ok.addEventListener('click', save);
+    box.addEventListener('keydown', e => e.key === 'Enter' && save());
+    box.addEventListener('input', () => { said.textContent = ''; });
+    d.addEventListener('close', () => { d.remove(); done(d.returnValue); });
+    document.body.append(d);
+    d.showModal();
+    box.focus();
+  });
+}
+
 export function runButton() {   // Start / Stop with its key, quiet pulse while running
   const el = h('button', { class: 'b1', type: 'button' });
   let state = '';
@@ -477,7 +537,16 @@ export function runButton() {   // Start / Stop with its key, quiet pulse while 
       : now === 'running' ? [h('span', { class: 'pulse', 'aria-hidden': 'true' }), 'Stop', kbd('F2')] : ['Stopping…']));
   };
   el.addEventListener('click', async () => {
-    try { await api.do(S.live.running ? 'stop' : 'start'); } catch (e) { toast(e.message, 'bad', 5000); }
+    try {
+      const r = await api.do(S.live.running ? 'stop' : 'start');
+      if (r?.link_needed && await askLink()) return el.click();     // then Start again: it may ask for the password next
+      if (r?.password_for) {
+        const how = await askPassword(r.password_for);
+        if (how === 'without') await api.set('bg_on', false);
+        if (how) await api.do('start');
+        else toast('Background mode did not start: it needs that password once', 'bad', 6000);
+      }
+    } catch (e) { toast(e.message, 'bad', 5000); }
   });
   onState(show);
   show();
@@ -553,6 +622,7 @@ async function show(key) {
   p.el.classList.add('enter');
   document.getElementById('main').scrollTop = 0;
   p.mod?.tick?.(S);
+  poll();                       // each page gets only its own live data, so fetch it fresh now
 }
 
 function buildNav() {
@@ -569,24 +639,34 @@ let lastNotice = null;
 
 async function poll() {
   clearTimeout(poll.t);
+  if (poll.busy) { poll.again = true; return; }         // one request at a time; re-run once it lands
+  poll.busy = true;
+  const page = document.hidden ? '' : current;            // minimized: only what the shell needs
   try {
-    S = await api.state();
-    const accounts = document.querySelector('.nav a[data-key="accounts"]');
-    if (accounts && accounts.hidden === !!S.settings.multi_on) {
-      accounts.hidden = !S.settings.multi_on;
-      movePill();
-      if (!S.settings.multi_on && current === 'accounts') show('dashboard');
+    const got = await api.state(page);
+    if (page !== (document.hidden ? '' : current)) poll.again = true;     // the page changed meanwhile
+    else {
+      got.live = { ...S.live, ...got.live };              // other pages' last data stays until they are shown again
+      S = got;
+      const accounts = document.querySelector('.nav a[data-key="accounts"]');
+      if (accounts && accounts.hidden === !!S.settings.multi_on) {
+        accounts.hidden = !S.settings.multi_on;
+        movePill();
+        if (!S.settings.multi_on && current === 'accounts') show('dashboard');
+      }
+      document.getElementById('version').textContent = S.live.version || '';
+      const notes = S.live.notices || [];
+      if (lastNotice === null) lastNotice = notes.length ? notes[notes.length - 1].id : 0;
+      for (const n of notes) if (n.id > lastNotice) { lastNotice = n.id; toast(n.text, n.kind, n.ms); }
+      askDialogs(S.live.dialogs || []);
+      refresh();
+      listeners.forEach(fn => { try { fn(S); } catch (e) { console.error(e); } });
+      if (page) try { pages[current]?.mod?.tick?.(S); } catch (e) { console.error(e); }
     }
-    document.getElementById('version').textContent = S.live.version || '';
-    const notes = S.live.notices || [];
-    if (lastNotice === null) lastNotice = notes.length ? notes[notes.length - 1].id : 0;
-    for (const n of notes) if (n.id > lastNotice) { lastNotice = n.id; toast(n.text, n.kind, n.ms); }
-    askDialogs(S.live.dialogs || []);
-    refresh();
-    listeners.forEach(fn => { try { fn(S); } catch (e) { console.error(e); } });
-    pages[current]?.mod?.tick?.(S);
   } catch (e) { /* busy app or gone: try again */ }
-  poll.t = setTimeout(poll, document.hidden ? 3000 : 1000);
+  poll.busy = false;
+  poll.t = setTimeout(poll, poll.again ? 0 : document.hidden ? 3000 : 1000);
+  poll.again = false;
 }
 
 async function boot() {
@@ -598,6 +678,7 @@ async function boot() {
   buildNav();
   document.getElementById('go').replaceWith(Object.assign(runButton(), { id: 'go' }));
   addEventListener('resize', movePill);
+  document.addEventListener('visibilitychange', () => document.hidden || poll());
   await show((location.hash || '#dashboard').slice(1));
   poll();
 }

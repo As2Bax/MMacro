@@ -1,8 +1,8 @@
-// Reference page: live data from S.live, switches bound to settings, actions through buttons.
+// Live data from S.live; switches bound to settings.
 import { h, card, switchEl, button, buttons, dot, swap, roll, animateNumber, enterList, clock, S } from '../app.js';
 import { chaliceLine } from './items.js';
 
-const QUICK = [['Anti-AFK', 'anti_afk'], ['Aura clips', 'clip_on'], ['Keep aura on', 'equip_on'],
+const QUICK = [['Background mode', 'bg_on'], ['Anti-AFK', 'anti_afk'], ['Aura clips', 'clip_on'], ['Keep aura on', 'equip_on'],
   ['Reconnect', 'auto_reconnect'], ['Auto SC and BR', 'auto_items'], ['Auto pop', 'pop_on'],
   ['Fishing', 'fish_on'], ['Merchant buying', 'collect_on'], ['Eden detector', 'eden_on']];
 const WASH = 0.07;
@@ -72,9 +72,9 @@ export default {
     }
     const gone = L.biome_since;
     el.since.textContent = !gone ? '' : gone >= 60 ? `for ${Math.floor(gone / 60)} min` : `for ${gone} s`;
-    el.state.textContent = L.running ? L.phase : 'Press Start or F1';
-    el.altsBox.hidden = L.alts === null || L.alts === undefined;
-    animateNumber(el.alts, L.alts ?? 0);
+    el.state.textContent = L.running ? L.phase : (L.bg_wait || 'Press Start or F1');
+    el.altsBox.hidden = L.alts_running === null || L.alts_running === undefined;
+    animateNumber(el.alts, L.alts_running ?? 0);
     el.boost.hidden = !L.chalice?.active.length;
     if (!el.boost.hidden) chaliceLine(L.chalice, el.boostList, el.boostSum, el.boostLeft);
 

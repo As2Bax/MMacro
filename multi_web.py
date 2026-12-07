@@ -1,4 +1,6 @@
-"""Web tools for the alt accounts: sign in with a browser, open a signed-in browser, block lists,
+# Ported from M.J.JARAM (https://github.com/ManasAarohi1/M.J.JARAM) by Jirach1, Cresqnt and Manas.
+# Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
+"""Multi-account web (from M.J.JARAM): sign in with a browser, open a signed-in browser, block lists,
 private server links. Talks only to roblox.com, as each account, with its own cookie."""
 import json
 import os
@@ -28,13 +30,13 @@ _CSRF = {}              # user_id -> last token Roblox handed back
 
 
 def jobs(app, halt, say):
-    """Background threads for the alts: [(target, args)]. halt is a threading.Event."""
+    """Thread bodies to run next to the alts: [(target, args)]. halt is a threading.Event."""
     return []
 
 
 def _api(acct, url, body=None, wait=time.sleep):
-    """(status, json) as this account. Retries a 403 with the token Roblox gives back, and waits out 429s.
-    A cookie Roblox replaces is saved in acct['cookie']."""
+    """(status, json) as this account. Redoes a 403 with the token it hands back, waits out 429s.
+    A cookie Roblox rotates lands in acct['cookie']."""
     uid = acct.get('user_id')
     for _ in range(4):
         status, head, data, acct['cookie'] = multi_accounts._http(url, acct['cookie'], body, _CSRF.get(uid, ''))
@@ -178,7 +180,7 @@ def grab_links(accounts, price, say, wait=time.sleep):
         say('%s: %s' % (a.get('name'), said))
 
 
-# ------------------------------------------------------------------ browser windows
+# ------------------------------------------------------------------ browser windows (own process)
 
 def _command():
     if getattr(sys, 'frozen', False):
@@ -188,8 +190,8 @@ def _command():
 
 
 def browser(job, on_cookie):
-    """Roblox in its own window. job = {url, title, cookie?}, sent over a pipe, never in the command line.
-    on_cookie(value) for each new sign-in the window gets. Returns the exit code (3 = no browser engine on this PC)."""
+    """Roblox in a pywebview window. job = {url, title, cookie?}, sent over a pipe, never in the command line.
+    on_cookie(value) for each new sign-in the window gets. Returns the exit code (3 = no WebView2)."""
     p = subprocess.Popen(_command(), cwd=HERE, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, creationflags=0x08000000)
     with p.stdin:
@@ -217,7 +219,7 @@ def browser_main():
         if job.get('cookie'):
             from System import Func, Type
 
-            def put():           # the only way to set a cookie that scripts cannot read
+            def put():           # WebView2's own store: the only way to set an httpOnly cookie
                 cm = window.native.browser.webview.CoreWebView2.CookieManager
                 c = cm.CreateCookie(NAME, job['cookie'], '.roblox.com', '/')
                 c.IsHttpOnly = c.IsSecure = True
@@ -239,7 +241,7 @@ def browser_main():
                     return
 
     webview.start(run, gui='edgechromium', private_mode=True)
-    os._exit(0)                  # run() may wait on a read the closed window never answers
+    os._exit(0)                  # run() may sit in a cookie read the closed window never answers
 
 
 if __name__ == '__main__':

@@ -1,5 +1,6 @@
-"""Fixes OCR screen reads: look-alike words ('Roiny' -> 'Rainy'), two words run together, and long words
-missing their last letter ('ENTROP'). Short words, plurals, and words with digits or symbols stay as read."""
+"""Screen reads put right: each read word that is a known word's look-alike ('Roiny' -> 'Rainy', 'Purchose' ->
+'Purchase'), two known words read as one ('RoinyBreokthrough' -> 'Rainy Breakthrough'), and long words with the
+last letter cut off ('ENTROP'). Short words, plurals and words with digits or symbols are left as read."""
 import functools
 import re
 import sys
@@ -45,7 +46,7 @@ def vocab():
             old = out.get(f, w)
             if old is None or old.lower() != w.lower():
                 out[f] = None
-            else:                                   # same word in two cases: the one not in capitals
+            else:                                   # same word in two cases: keep the non-capitals one
                 out[f] = old if w.isupper() else w
         _vocab = out
     return _vocab

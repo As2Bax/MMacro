@@ -1,4 +1,4 @@
-// Accounts page: launch order, join check, idle checks, close timer, pause, close all.
+// Accounts page part: multi_launch. Launch order, join gate, idle checks, close timer, pause, close all.
 import { h, card, row, toggle, number, text, button, buttons, enterList, api, toast } from '../app.js';
 import { ask, below, cap } from './macro.js';
 
@@ -21,7 +21,7 @@ function altRow(a) {
     await api.do('launch_clear_flags', { user_id: a.id });
     toast(`${a.name} can start again`, 'good');
   });
-  const r = h('div', { class: 'alt' }, name, status, buttons(step(-1), step(1), last, clear));
+  const r = h('div', { class: 'alt no-pick' }, name, status, buttons(step(-1), step(1), last, clear));
   r._status = status;
   r._clear = clear;
   r._last = last;

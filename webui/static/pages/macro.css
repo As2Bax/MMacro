@@ -36,11 +36,3 @@
 .mm .speed.roll { display: inline-flex; }
 
 /* dialog from ask() */
-dialog.mm-ask { width: min(440px, calc(100vw - 48px)); padding: 20px 20px 16px; border-radius: 14px; background: var(--card);
-  color: var(--text); border: 1px solid var(--line-strong); box-shadow: 0 16px 48px rgba(0, 0, 0, .5); }
-dialog.mm-ask::backdrop { background: rgba(10, 10, 11, .6); }
-dialog.mm-ask h2 { margin: 0 0 8px; font-size: 15px; font-weight: 500; }
-dialog.mm-ask p { margin: 0 0 16px; color: var(--dim); font-size: 13.5px; white-space: pre-line; }
-dialog.mm-ask .btns { justify-content: flex-end; }
-dialog.mm-ask .yes { background: var(--text); color: var(--bg); border-color: transparent; }
-dialog.mm-ask .yes:hover { background: #fff; }

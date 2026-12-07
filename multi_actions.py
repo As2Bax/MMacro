@@ -1,4 +1,6 @@
-"""Actions for the alt accounts: rows of clicks, keys, text and waits, run on a timer."""
+# Ported from M.J.JARAM (https://github.com/ManasAarohi1/M.J.JARAM) by Jirach1, Cresqnt and Manas.
+# Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
+"""Multi-account actions (from M.J.JARAM): per-alt rows of clicks, keys, text and waits on a timer."""
 import ctypes
 import re
 import threading
@@ -11,12 +13,12 @@ import multi_scope
 import multi_tools
 
 ROWS_MAX, STEPS_MAX, NAMES_MAX, NAME_LEN, TEXT_LEN = 20, 30, 50, 40, 200
-EVERY_MAX = 1440                    # minutes
-ROW_MS_MAX = 20000                  # a row keeps an alt in front at most this long
-RETRY_S = 30                        # pixel did not match or no window: try again soon
+EVERY_MAX = 1440
+ROW_MS_MAX = 20000                  # max time a row holds an alt in front
+RETRY_S = 30                        # pixel miss or no window: retry soon
 TICK_S = 2.0
 SETTLE_S = 0.15
-HOTKEYS = {'F6': 0x75, 'F7': 0x76, 'PAUSE': 0x13, 'SCROLL': 0x91}       # F1 and F2 are Start and Stop
+HOTKEYS = {'F6': 0x75, 'F7': 0x76, 'PAUSE': 0x13, 'SCROLL': 0x91}       # F1/F2 are Start/Stop
 HOTKEY_NAMES = (('F6', 'F6'), ('F7', 'F7'), ('PAUSE', 'Pause'), ('SCROLL', 'Scroll Lock'))
 KEYS = dict({c: ord(c.upper()) for c in 'abcdefghijklmnopqrstuvwxyz0123456789'},
             space=0x20, enter=0x0D, esc=0x1B, tab=0x09, backspace=0x08, shift=0xA0, ctrl=0xA2, **{'/': 0xBF},
@@ -26,7 +28,7 @@ _COLOUR = re.compile(r'#[0-9a-fA-F]{6}$')
 
 PAUSED = False
 LAST = {}                           # row name -> what happened last
-PICK = {}                           # last picked spot: x, y, colour, time
+PICK = {}
 
 
 def _num(v, lo, hi, what, whole=True):
@@ -165,7 +167,7 @@ def matches(got, want, tol):
 def run(row, hwnd, busy=lambda: False, stop=lambda: False):
     """Front the alt, check the pixel, do the steps, put focus and the pointer back.
     'ran', or why not: busy, focus, pixel, stopped."""
-    # while a row runs, MMacro's own keys and clicks are blocked; the mouse is not
+    # ponytail: INPUT_LOCK blocks MMacro's own keys/clicks during a row; the player's mouse isn't locked
     with game.INPUT_LOCK:
         if busy() or game._down:
             return 'busy'
@@ -219,7 +221,7 @@ def _once(row, name, pid, busy, stop, say):
 
 
 def loop(app, halt, say, busy=None, now=time.time):
-    """Background thread: each row on each of its alts every row['every'] minutes, while the main rests."""
+    """Thread body: each row on each of its alts every row['every'] minutes, while the main rests."""
     busy = busy or (lambda: app.running and not app.resting)
     due = {}
     while not halt.wait(TICK_S):
@@ -283,7 +285,7 @@ def pick(delay=3.0):
 
 
 def hotkey(halt, say, poll_s=0.03):
-    """The pause key flips PAUSED. Checked by polling, like F1 and F2: a keyboard hook can freeze Alt+Tab."""
+    """The pause key flips PAUSED. Polled like F1/F2: a keyboard hook can freeze Alt+Tab."""
     global PAUSED
     state, was, vk, n = ctypes.windll.user32.GetAsyncKeyState, False, None, 0
     while not halt.wait(poll_s):
@@ -298,5 +300,5 @@ def hotkey(halt, say, poll_s=0.03):
 
 
 def jobs(app, halt, say):
-    """Background threads for the alts: [(target, args)]. halt is a threading.Event."""
+    """Thread bodies to run next to the alts: [(target, args)]. halt is a threading.Event."""
     return [(loop, (app, halt, say)), (hotkey, (halt, say))]

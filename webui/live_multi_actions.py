@@ -1,4 +1,4 @@
-"""Accounts page data, read every second."""
+"""Accounts page data for multi_actions, read every second on the Tk thread."""
 import multi_actions as ma
 
 

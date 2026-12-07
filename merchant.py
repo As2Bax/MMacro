@@ -1,6 +1,9 @@
 """Auto merchant: teleport to it when it arrives, read its shop with OCR, buy what's on the list."""
+import collections
+import copy
 import difflib
 import gc
+import hashlib
 import re
 import time
 
@@ -20,8 +23,23 @@ KNOWN_ITEMS = [
     "Rune of Wind", "Rune of Frost", "Rune of Rainstorm", "Rune of Hell",
     "Rune of Galaxy", "Rune of Corruption", "Rune of Nothing", "Rune of Everything",
     "Strange Potion I", "Strange Potion II", "Oblivion Potion",
-    "Potion of Bound", "Merchant Tracker", "Heavenly Potion", "Strange Controller II",
+    "Potion of Bound", "Merchant Tracker", "Heavenly Potion",
 ]
+MARI = ["Void Coin", "Lucky Penny", "Mixed Potion", "Lucky Potion", "Lucky Potion L", "Lucky Potion XL",
+        "Speed Potion", "Speed Potion L", "Speed Potion XL", "Fortune Spoid I", "Fortune Spoid II", "Fortune Spoid III",
+        "Gear A", "Gear B"]
+RUNES = [n for n in KNOWN_ITEMS if n.startswith('Rune of')]
+JESTER = [n for n in KNOWN_ITEMS if n not in MARI] + ["Lucky Potion", "Speed Potion"]
+PRESETS = {     # merchant: {preset: items}; a preset replaces the list
+    'Mari': {'Rare': ["Void Coin", "Lucky Penny"],
+             'Luck': ["Void Coin", "Lucky Penny", "Lucky Potion L", "Lucky Potion XL", "Fortune Spoid I",
+                      "Fortune Spoid II", "Fortune Spoid III", "Mixed Potion"],
+             'Everything': MARI},
+    'Jester': {'Rare': ["Oblivion Potion", "Heavenly Potion", "Potion of Bound", "Rune of Everything",
+                        "Rune of Nothing", "Merchant Tracker"],
+               'Runes': RUNES,
+               'Everything': JESTER},
+}
 SLOTS = 5
 TELEPORT_S = 3.0         # after Use, until in talk range
 SHOP_WAIT_S = 8.0        # dialogue slides off, fade out and back
@@ -31,6 +49,7 @@ OCR_THREADS = 2          # as accurate as 4, less CPU
 
 _reader = None
 _reader_used = 0.0
+_seen = collections.OrderedDict()     # same pixels read again: same answer, no OCR
 panel_read = ''
 
 
@@ -101,11 +120,12 @@ def _identify(text, names):
 
 
 def reader():
-    """RapidOCR reader; its lines come back with autocorrect applied."""
+    """The screen reader: call it like RapidOCR; every line it reads comes back put right (autocorrect)."""
     global _reader, _reader_used
     _reader_used = time.monotonic()
     if _reader is None:
         from rapidocr_onnxruntime import RapidOCR
+        _no_spin()
         try:
             _reader = RapidOCR(intra_op_num_threads=OCR_THREADS, det_intra_op_num_threads=OCR_THREADS,
                                rec_intra_op_num_threads=OCR_THREADS)
@@ -114,7 +134,39 @@ def reader():
     return _fixed
 
 
+def _no_spin():
+    """OCR threads sleep between reads instead of spinning: same reads, about a fifth less CPU."""
+    from rapidocr_onnxruntime.utils import infer_engine
+    opts = infer_engine.OrtInferSession._init_sess_opts
+    if getattr(opts, 'no_spin', False):
+        return
+
+    def quiet(config):
+        o = opts(config)
+        o.add_session_config_entry('session.intra_op.allow_spinning', '0')
+        return o
+    quiet.no_spin = True
+    infer_engine.OrtInferSession._init_sess_opts = staticmethod(quiet)
+
+
 def _fixed(img, **kw):
+    if not isinstance(img, np.ndarray):
+        return _read(img, **kw)
+    h = hashlib.blake2b(repr((img.shape, img.dtype.str, sorted(kw.items()))).encode(), digest_size=16)
+    h.update(np.ascontiguousarray(img).data)
+    key = h.digest()
+    if key in _seen:
+        _seen.move_to_end(key)
+        return copy.deepcopy(_seen[key])
+    out = _read(img, **kw)
+    if out != (None, 0.0):                  # a failed read is tried again next time
+        _seen[key] = copy.deepcopy(out)
+        if len(_seen) > 64:
+            _seen.popitem(last=False)
+    return out
+
+
+def _read(img, **kw):
     global _reader
     try:
         result, took = _reader(img, **kw)
@@ -135,7 +187,7 @@ def _fixed(img, **kw):
 
 
 def drop_reader(idle_s):
-    """Free the OCR models once unused for idle_s seconds."""
+    """Let the OCR models go (about 30 MB) once unused this long; the next read loads them again (0.3 s)."""
     global _reader
     if _reader is not None and time.monotonic() - _reader_used > idle_s:
         _reader = None
@@ -160,7 +212,7 @@ def identify_lines(lines, names):
 
 
 def read_slot(i, scale=2):
-    """Read at 2x by default: fewer lost numerals."""
+    """Twice the size by default: OCR loses numerals far less often then."""
     img = points.grab('merchantShopItem[%d]' % i)
     if img is None or img.size == 0:
         return []
@@ -374,7 +426,7 @@ def lit(name):
 
 
 def answer_band():
-    """The answer line's image and its green and red text pixels."""
+    """The shop's answer line and its green and red text pixels. The newest line sits in the middle of MESSAGE."""
     rgb = game.grab(game.client_box(MESSAGE))
     c = rgb.astype(int)
     r, g, b = c[..., 0], c[..., 1], c[..., 2]

@@ -1,3 +1,5 @@
+# Ported from M.J.JARAM (https://github.com/ManasAarohi1/M.J.JARAM) by Jirach1, Cresqnt and Manas.
+# Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
 """Alt accounts: Strange Controller + Biome Randomizer in each alt window, and merchants read from alt chat."""
 import sys
 import threading
@@ -11,11 +13,11 @@ import multi_scope
 import multi_tools
 
 CHECK_S = 5.0
-REST_POLL_S = 0.2           # the main account rests about 1.5 s at a time
+REST_POLL_S = 0.2           # the main rests ~1.5 s at a time
 IDLE_S = 2.0                # a pause in your typing first
 CHAT_EVERY_S = 4.0          # one alt's chat read per turn
-CHAT = (0, 40, 460, 330)    # chat box from the window's top left (left, top, right, bottom), before scaling
-GONE_S = 120.0              # an arrival line out of chat this long: the next one is a new visit
+CHAT = (0, 40, 460, 330)    # chat box, client top-left origin (left, top, right, bottom), unscaled
+GONE_S = 120.0              # an arrival line gone this long: the next is a new visit
 DUE = {}                    # (user_id, item) -> next use (monotonic); kept across runs
 SAID = {'items': '', 'chat': ''}
 
@@ -37,7 +39,7 @@ def _focus(w):
     return w
 
 
-# only the alt items thread sees the alt as the Roblox window; other threads still get the main account's
+# ponytail: only the alt-items thread sees the alt as "the Roblox window"; every other thread still gets the main's
 _pin('find_roblox_window', lambda w: w)
 _pin('roblox_window', lambda w: w)
 _pin('focus_roblox', _focus)
@@ -102,7 +104,7 @@ def items_turn(app, halt, say, skip=()):
         for t in terms:
             if got and t in got:
                 DUE[(uid, t)] = done + A.ITEM_EVERY_S[t] + A.ITEM_SPARE_S
-            elif not cut:                       # held ones stay due and are used after the biome ends
+            elif not cut:                       # held ones stay due: used once the biome ends
                 DUE[(uid, t)] = done + A.ITEM_RETRY_S
         SAID['items'] = '%s: %s' % (name, ' and '.join(got) if got else 'nothing used')
         say('alt_items name="%s" used=%s' % (name, list(got or [])))
@@ -116,6 +118,74 @@ def items_loop(app, halt, say, skip=()):
             say('ERROR alt_items_failed type=%s msg="%s"' % (type(e).__name__, e))
 
 
+PLAY_EVERY_S = 5.0
+PLAY_GAP_S = 20.0               # after a Play click, the next look at that alt
+_play_on = threading.Event()
+
+
+def play_seen(hwnd, pid):
+    """Play's centre on this alt's title screen, or None. Reads only: the window must show, not covered."""
+    if game.u32.IsIconic(hwnd):
+        return None
+    _here.w = SimpleNamespace(hwnd=hwnd, pid=pid)
+    try:
+        box = game.client_box(game.PLAY_BOX)
+        if game._window_at((box[0] + box[2]) // 2, (box[1] + box[3]) // 2) != hwnd:
+            return None
+        return game.find_play()
+    finally:
+        _here.w = None
+
+
+def press_play(hwnd, pid, at, busy):
+    """Front the alt, click Play, put focus back. False if skipped."""
+    with game.INPUT_LOCK:
+        if busy() or game._down or game.ABORT:
+            return False
+        old = game.foreground_hwnd()
+        _here.w = SimpleNamespace(hwnd=hwnd, pid=pid)
+        try:
+            return bool(game.click(*at))
+        finally:
+            _here.w = None
+            if old and old != hwnd and game.u32.IsWindow(old):
+                game.force_foreground(old)
+
+
+def play_turn(app, due, say):
+    """Each alt showing its title screen gets Play clicked, while the main rests (or isn't running)."""
+    busy = lambda: (app.running and not app.resting) or game.user_idle_s() < IDLE_S
+    names = _names(app)
+    for uid, run in list(multi_accounts.RUN.items()):
+        if time.monotonic() < due.get(uid, 0.0) or not game._same_client(run):
+            continue
+        for hwnd in multi_tools.windows_of(run['pid'])[:1]:
+            at = play_seen(hwnd, run['pid'])
+            if at is None or busy():
+                continue
+            ok = press_play(hwnd, run['pid'], at, busy)
+            due[uid] = time.monotonic() + PLAY_GAP_S
+            say('alt_play_pressed name="%s" ok=%s' % (names.get(uid, uid), str(ok).lower()))
+
+
+def play_loop(app, say):
+    due = {}
+    while True:
+        time.sleep(PLAY_EVERY_S)
+        try:
+            play_turn(app, due, say)
+        except Exception as e:
+            say('ERROR alt_play_failed type=%s at=%s' % (type(e).__name__, multi_accounts.where(e)))
+
+
+def play_watch(app):
+    """Starts the Play watcher once: alts started before Start get past the title screen too."""
+    if not _play_on.is_set():
+        _play_on.set()
+        A = sys.modules[type(app).__module__]
+        threading.Thread(target=play_loop, args=(app, lambda m: A.note('multi', m)), daemon=True).start()
+
+
 def chat_lines(hwnd):
     """Text lines in an alt's chat; None when the window is minimised or something covers its chat."""
     if game.u32.IsIconic(hwnd):
@@ -125,12 +195,22 @@ def chat_lines(hwnd):
     box = (x0 + l, y0 + t, x0 + min(r, cw), y0 + min(b, ch))
     if box[2] <= box[0] or box[3] <= box[1] or game._window_at((box[0] + box[2]) // 2, (box[1] + box[3]) // 2) != hwnd:
         return None
+    img = game.grab(box)
+    ink = (img.max(-1) > 200)[::2, ::2]                     # chat text is bright (white or a merchant colour)
+    last = _INK.get(hwnd)
+    if last is not None and last[0].shape == ink.shape and (last[0] != ink).mean() < 0.002:
+        return last[1]                                      # no new line since last read: skip OCR
     import merchant
-    return merchant.read_lines(game.grab(box))
+    lines = merchant.read_lines(img)
+    _INK[hwnd] = ink, lines
+    return lines
 
 
-BOTTOM = 3                      # how many of the newest chat lines count as new
-_ARRIVED = re.compile(r'(?<![a-z])(mari|jester|rin)\W*(?:has\W*)?ar+iv')   # text reading sometimes drops the spaces
+_INK = {}                       # hwnd: (white pixels, lines read) of the last chat read
+
+
+BOTTOM = 3                      # chat lines read as new: the newest few
+_ARRIVED = re.compile(r'(?<![a-z])(mari|jester|rin)\W*(?:has\W*)?ar+iv')   # reads sometimes drop the spaces
 
 
 def arrival(lines):
@@ -187,9 +267,10 @@ def chat_loop(app, halt, say):
 
 
 def jobs(app, halt, say):
-    """Background threads for the alts: [(target, args)]. halt is a threading.Event."""
+    """Thread bodies to run next to the alts: [(target, args)]. halt is a threading.Event."""
     cfg = game.load_settings()
     out = []
+    play_watch(app)
     if cfg.get('multi_sol_items'):
         out.append((items_loop, (app, halt, say, set(cfg.get('multi_sol_skip') or ()))))
     if cfg.get('multi_sol_chat'):

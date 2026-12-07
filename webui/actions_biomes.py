@@ -1,4 +1,4 @@
-"""Stats page: pick the run stats view."""
+"""Stats page: pick the run stats view, as the tk view buttons (App.pick_stats) do."""
 import re
 
 from webui.live_biomes import run_stats
@@ -19,7 +19,7 @@ def stats_view(app, args):
     span = st.custom_span(a, b) if isinstance(a, str) and isinstance(b, str) and DAY.fullmatch(a) and DAY.fullmatch(b) else None
     if span is None:
         raise ValueError('Dates are YYYY-MM-DD, with To on or after From.')
-    app.stats_custom = span  # else pick_stats('Custom') asks with tk boxes
+    app.stats_custom = span                 # pick_stats('Custom') would ask with tk boxes
     app.stats_view = view
     mod(app).note('stats', 'stats_view view="%s"' % view)
     app.show_stats()

@@ -1,14 +1,14 @@
-"""Profiles: named copies of the settings (Idle, Fishing, Eden...), saved to config."""
+"""Profiles: named copies of the settings (Idle, Fishing, Eden...), saved in config.json under 'profiles'."""
 from webui import settings
 from webui.settings import mod
 
-# your links, ids and PC stay the same whatever profile you run
+# your own links, ids and PC are the same whatever you run
 KEEP = ('webhook_url', 'private_server', 'eden_ping', 'pc_speed')
 MAX_NAME, MAX_PROFILES = 30, 30
 
 
 def _mine(key):
-    return key not in KEEP and not key.startswith('multi_')
+    return key not in KEEP and not key.startswith(('multi_', 'bg_'))     # how Roblox is shown is not part of a profile
 
 
 def _all(app):
@@ -37,12 +37,14 @@ def save(app, args):
     return names(app, args)
 
 
-# built-in: only these switches change, the rest stay as they are
+# built-in: only these switches change
 PRESETS = {
-    # Idle runs in the background: nothing clicks in the game
-    'Idle': {'anti_afk': True, 'auto_reconnect': True, 'merchant_on': True, 'collect_on': False, 'auto_items': False,
-             'fish_on': False, 'eden_on': False, 'quest_on': False, 'craft_on': False, 'memory_on': False,
-             'chalice_on': False, 'selector_on': False, 'pop_on': False, 'equip_on': False},
+    # Idle runs in the background: Anti-AFK is the only thing that touches Roblox
+    'Idle': {'anti_afk': True, 'auto_reconnect': False, 'merchant_on': False, 'collect_on': False, 'auto_items': False,
+             'fish_on': False, 'eden_on': False, 'quest_on': False, 'craft_on': False, 'craft_hp': False,
+             'memory_on': False, 'chalice_on': False, 'selector_on': False, 'pop_on': False, 'equip_on': False,
+             'clip_on': False, 'clip_key_on': False,
+             'multi_fish': False, 'multi_actions_on': False, 'multi_sol_items': False, 'multi_sol_chat': False},
     'Fishing': {'anti_afk': True, 'auto_reconnect': True, 'merchant_on': True, 'fish_on': True, 'eden_on': False},
     'Eden': {'anti_afk': True, 'auto_reconnect': True, 'merchant_on': True, 'eden_on': True, 'fish_on': False},
 }
@@ -51,7 +53,7 @@ PRESETS = {
 def preset(app, args):
     if args.get('name') not in PRESETS:
         raise ValueError('preset is Idle, Fishing or Eden')
-    return _apply(app, PRESETS[args['name']])
+    return _apply(app, PRESETS[args['name']], built_in=True)
 
 
 def load(app, args):
@@ -62,17 +64,17 @@ def load(app, args):
     return _apply(app, got)
 
 
-def _apply(app, got):
+def _apply(app, got, built_in=False):
     if app.running:
         raise ValueError('stop the macro first')
     skipped = []
-    # offs first: Fishing and Eden (and the two crafters) can't both be on, so turning one on waits for the other to go off
+    # offs first: Fishing and Eden (and the two crafters) can't both be on
     for k, v in sorted(got.items(), key=lambda kv: kv[1] is True):
-        if k in settings.SETTINGS and _mine(k):
+        if k in settings.SETTINGS and (built_in or _mine(k)):
             try:
                 settings.put(app, k, v)
             except (ValueError, TypeError):
-                skipped.append(k)       # its choices changed since it was saved
+                skipped.append(k)       # a setting whose choices changed since it was saved
     app._autosave_later()
     return {'skipped': skipped}
 

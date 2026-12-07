@@ -1,4 +1,4 @@
-// Discord and server: webhook and server link (never sent to the page until Show), Send a test with its real answer.
+// Discord and server: webhook and server link (sent to the page only on Show). Send a test shows its real answer.
 import { h, card, button, swap, enter, toast, api, text } from '../app.js';
 
 const COLOUR = { sending: 'var(--muted)', ok: 'var(--good)', bad: 'var(--bad)' };
@@ -11,7 +11,7 @@ function field(id, label, input, hint, ...btns) {
     h('p', { class: 'hp dc-hp', text: hint })];
 }
 
-// Empty means unchanged, unless Show filled it in and the user cleared it. Show fetches the saved value.
+// Empty means unchanged, unless the user cleared a value Show filled in. Show fetches the saved value.
 function secret(key, id, placeholder, set, hide) {
   const input = h('input', { class: 'in n', type: hide ? 'password' : 'text', spellcheck: 'false', autocomplete: 'off',
     style: 'width:100%;text-align:left' });
@@ -45,7 +45,7 @@ export default {
     const hook = secret('webhook_url', 'dc-hook', 'https://discord.com/api/webhooks/…', 'webhook_set', true);
     const link = text('private_server', { placeholder: 'https://www.roblox.com/share?code=…' });
     const test = button('Send a test', async () => {
-      await hook.save();                                    // typed, not yet saved
+      await hook.save();                                    // save typed text first
       el.want = await api.do('hook_test');
     });
 
@@ -64,7 +64,7 @@ export default {
     for (const f of [el.webhook_url])
       f.input.placeholder = s.live[f.set] ? 'Saved. Press Show to see or change it' : f.placeholder;
     const t = s.live.hook_test;
-    if (!t || !el.want || t.n < el.want) return;          // only answers to this page's own test
+    if (!t || !el.want || t.n < el.want) return;          // only this page's own test
     const key = t.n + t.state;
     if (key === el.key) return;
     const first = el.st.hidden;

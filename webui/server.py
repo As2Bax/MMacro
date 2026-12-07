@@ -1,5 +1,5 @@
-"""Local web UI: a small HTTP server on 127.0.0.1 for the page in its own window.
-Every change to settings or the app runs on the main UI thread."""
+"""Local web UI: a small HTTP server on 127.0.0.1 for the page in webui/window.py's native window.
+Every touch of tk vars or App runs on the Tk thread (App's own _set(call=...) queue)."""
 import importlib
 import json
 import os
@@ -18,18 +18,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, 'static')
 TYPES = {'.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
          '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json'}
-READY_S = 25            # the window must load the page this soon, else the main window comes back
+READY_S = 25            # window must load the page this soon, else the tk window comes back
 BODY_MAX = 256 << 10
 
 
-# a fixed list, so a build missing a page fails here instead of opening without it
-PLUGINS = {'actions': ('core', 'macro', 'items', 'biomes', 'credits', 'discord', 'profiles',
- 'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol', 'multi_actions', 'multi_web'),
-           'live': ('core', 'macro', 'fishing', 'items', 'biomes', 'discord', 'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol', 'multi_actions', 'multi_web')}
+# ponytail: fixed list, so a frozen build that lost one fails here instead of opening without it
+PLUGINS = {'actions': ('core', 'macro', 'fishing', 'items', 'biomes', 'credits', 'discord', 'profiles',
+ 'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol', 'multi_actions', 'multi_web', 'background'),
+           'live': ('core', 'macro', 'fishing', 'items', 'biomes', 'discord', 'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol', 'multi_actions', 'multi_web', 'background')}
 
 
 def _plugins(kind):
-    """The plugin module for each page that has one."""
+    """webui/<kind>_<page>.py for each page that has one."""
     return [importlib.import_module('webui.%s_%s' % (kind, page)) for page in PLUGINS[kind]]
 
 
@@ -37,11 +37,17 @@ ACTIONS = {}
 for _m in _plugins('actions'):
     ACTIONS.update(_m.ACTIONS)
 ACTIONS['dialog.answer'] = dialogs.answer
-LIVES = [m.live for m in _plugins('live')]
+LIVES = dict(zip(PLUGINS['live'], (m.live for m in _plugins('live'))))
+# Live parts each page reads (lab/test_live_keys.py checks this against the page scripts). core and background
+# always: the shell and Start read them. A page not listed here gets everything.
+PAGE_LIVES = {'': (), 'dashboard': ('items', 'fishing'), 'macro': ('macro',), 'fishing': ('fishing',),
+              'items': ('items', 'fishing'), 'merchant': (), 'biomes': ('biomes',), 'credits': (), 'discord': ('discord',),
+              'accounts': ('macro', 'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol',
+                           'multi_actions', 'multi_web')}
 
 
 def on_tk(app, fn, timeout=10.0):
-    """Run fn() on the main UI thread and return its result (or raise what it raised)."""
+    """Run fn() on the Tk thread and return its result (or raise what it raised)."""
     done, box = threading.Event(), {}
 
     def call():
@@ -58,10 +64,14 @@ def on_tk(app, fn, timeout=10.0):
     return box['v']
 
 
-def state(app):
-    out = {'settings': {k: '' if k in settings.SECRET else settings.get(app, k) for k in settings.SETTINGS}, 'live': {}}
-    for live in LIVES:
-        out['live'].update(live(app))
+def state(app, page=None):
+    """Settings and the live data for `page` ('' = only what the shell needs, None = every page)."""
+    cfg = settings.mod(app).game.load_settings()
+    out = {'settings': {k: '' if k in settings.SECRET else settings.get(app, k, cfg) for k in settings.SETTINGS}, 'live': {}}
+    want = PAGE_LIVES.get(page) if page is not None else None
+    for name, live in LIVES.items():
+        if want is None or name in ('core', 'background') or name in want:
+            out['live'].update(live(app))
     return out
 
 
@@ -69,7 +79,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = 'MMacro'
     sys_version = ''
 
-    def log_message(self, *a):          # no console to print to
+    def log_message(self, *a):          # pythonw has no stderr
         pass
 
     def _send(self, code, body, kind='application/json'):
@@ -102,14 +112,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {'error': 'forbidden'})
         url = urllib.parse.urlsplit(self.path)
         if url.path.startswith('/api/'):
-            return self._api(url.path, None)
+            return self._api(url.path, None, url.query)
         if url.path in ('/', '/index.html'):
             if not self._token_ok(urllib.parse.parse_qs(url.query).get('t', [''])[0]):
                 return self._send(403, {'error': 'forbidden'})
             rel = 'index.html'
         else:
             rel = urllib.parse.unquote(url.path)[1:]
-        if not rel or rel[0] == '/' or '\\' in rel or ':' in rel:     # checked before any file path is used: a network path would connect out
+        if not rel or rel[0] == '/' or '\\' in rel or ':' in rel:     # before any path call: a UNC path dials out
             return self._send(404, {'error': 'not found'})
         try:
             path = os.path.realpath(os.path.join(STATIC, rel))
@@ -123,7 +133,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, data, TYPES.get(os.path.splitext(path)[1].lower(), 'application/octet-stream'))
 
     def do_POST(self):
-        if not self._allowed() or not self._token_ok(self.headers.get('X-Token')):     # checked before the body is read
+        if not self._allowed() or not self._token_ok(self.headers.get('X-Token')):     # before the body is read
             return self._send(403, {'error': 'forbidden'})
         try:
             n = int(self.headers.get('Content-Length') or 0)
@@ -139,13 +149,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {'error': 'bad json'})
         self._api(urllib.parse.urlsplit(self.path).path, body)
 
-    def _api(self, path, body):
+    def _api(self, path, body, query=''):
         if not self._token_ok(self.headers.get('X-Token')):
             return self._send(403, {'error': 'forbidden'})
         app = self.server.app
         try:
             if path == '/api/state' and body is None:
-                out = on_tk(app, lambda: state(app), 5)
+                page = urllib.parse.parse_qs(query, keep_blank_values=True).get('page', [None])[0]
+                out = on_tk(app, lambda: state(app, page), 5)
                 self.server.ready.set()
                 return self._send(200, out)
             if path == '/api/meta' and body is None:
@@ -184,7 +195,7 @@ def serve(app):
 
 
 def window_command(url):
-    """The window runs in its own process, since it needs a main thread of its own."""
+    """pywebview owns its process's main thread, and tk owns ours: the window is its own process."""
     if getattr(sys, 'frozen', False):
         return [sys.executable, '--webui-window', url, str(os.getpid())]
     exe = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
@@ -192,7 +203,7 @@ def window_command(url):
 
 
 def launch(app):
-    """Web UI in its own window, with the main window hidden. Falls back to the main window if the web one can't open."""
+    """Web UI in its own window, tk window hidden. Falls back to the tk window if the web one can't open."""
     m = settings.mod(app)
     try:
         srv, url = serve(app)
@@ -205,14 +216,14 @@ def launch(app):
         return None
     app.root.withdraw()
     app.webui, srv.proc = srv, proc
-    dialogs.install(app)                # dialog boxes would open hidden and hold the app
+    dialogs.install(app)                # tk boxes would open hidden and hold the app
     m.note('webui', 'webui_started port=%d pid=%d' % (srv.server_port, proc.pid))
     threading.Thread(target=_watch, args=(app, srv, proc, err), daemon=True).start()
     return srv
 
 
 def end_window(proc):
-    """Close the window process and wait: it shares our unpack folder, which can't be removed while it runs."""
+    """Shut the window process and wait: in the onefile exe it shares our unpack folder, which can't go while it runs."""
     if proc.poll() is not None:
         return
     proc.terminate()
@@ -246,7 +257,7 @@ def _watch(app, srv, proc, err):
             return
     code = proc.wait()
     m.note('webui', 'webui_window_closed code=%s detail="%s"' % (code, _tail(err) if code else ''))
-    if app.running:                     # closed mid-run: stop first, as the close button would
+    if app.running:                     # crashed mid-run: stop first, as the tk X would
         app._set(action='stop')
         end = time.monotonic() + 60
         while app.running and time.monotonic() < end:

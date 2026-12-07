@@ -1,4 +1,4 @@
-"""Accounts page data, read every second."""
+"""Accounts page data for multi_hooks, read every second on the Tk thread."""
 import time
 
 import game

@@ -1,3 +1,5 @@
+# Ported from M.J.JARAM (https://github.com/ManasAarohi1/M.J.JARAM) by Jirach1, Cresqnt and Manas.
+# Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
 """Alt-account helpers: anti-AFK, RAM trim, low CPU priority, small windows, low graphics."""
 import ctypes
 import os
@@ -57,7 +59,7 @@ def _key(vk, up):
 
 def poke(hwnd, action='jump', busy=lambda: False, hold_s=HOLD_S):
     """Front the window, do the action, put focus back. False if skipped."""
-    # blocks our keys and clicks while the alt has focus (about 1 s)
+    # ponytail: INPUT_LOCK blocks MMacro keys/clicks while the alt has focus (~1 s); busy() covers held actions
     with game.INPUT_LOCK:
         if busy() or game._down:
             return False
@@ -83,7 +85,8 @@ def poke(hwnd, action='jump', busy=lambda: False, hold_s=HOLD_S):
                 game.force_foreground(old)
 
 
-AFK = {'on': False, 'every': 0, 'since': 0.0, 'n': 0, 'last': {}}     # last: pid -> when it was last kept active
+AFK = {'on': False, 'every': 0, 'since': 0.0, 'n': 0, 'last': {}, 'action': 'jump', 'pids': ()}   # last: pid -> when kept active
+QUIET_S, QUIET_WAIT_S = 1.5, 120    # typing pause to wait for, max wait; no wait when a Roblox window is in front
 AFK_LAST = AFK['last']     # the Accounts page shows when each alt was last kept active
 
 
@@ -99,8 +102,62 @@ def afk_opts(pid):
         return {}
 
 
+def _fishing(pid):
+    """The alt is fishing (its own clicks keep it active; a poke would land in its catch)."""
+    try:
+        import multi_accounts
+        import multi_fish
+        return multi_accounts.account_of(pid) in multi_fish.FISHING
+    except Exception:
+        return False
+
+
+def _quiet(stop):
+    """Wait for a typing pause, unless a Roblox window is in front. The focus swap never lands mid-word."""
+    end = time.monotonic() + QUIET_WAIT_S
+    while time.monotonic() < end and not stop():
+        try:
+            buf = ctypes.create_unicode_buffer(32)
+            u32.GetClassNameW(game.foreground_hwnd(), buf, 32)
+            if buf.value == 'WINDOWSCLIENT' or game.user_idle_s() >= QUIET_S:
+                return
+        except Exception:
+            return
+        time.sleep(0.3)
+
+
+def afk_due(pids=None, main=None, now=None):
+    """Alts whose Anti-AFK turn has come. A busy main loop (Auto fishing) asks this between fish."""
+    if not AFK['on']:
+        return []
+    now = time.time() if now is None else now
+    return [p for p in alts(AFK['pids'] if pids is None else pids, main)
+            if now - AFK['last'].get(p, AFK['since']) >= AFK['every'] and now >= RETRY.get(p, 0) and not _fishing(p)]
+
+
+def afk_now(busy=lambda: False):
+    """The alts that are due, one after another, from the main loop between fish. [(pid, kept active)]"""
+    out = []
+    for pid in afk_due():
+        _quiet(busy)
+        if busy():
+            break
+        ok = afk_one(pid, AFK['action'], busy)
+        if ok is False:
+            RETRY[pid] = time.time() + RETRY_S       # no window or no focus: fishing goes on, try again later
+        if ok is not None:
+            out.append((pid, ok))
+    return out
+
+
+RETRY, RETRY_S = {}, 60
+
+
 def afk_one(pid, action='jump', busy=lambda: False, opts=None):
     """One Anti-AFK action in this alt's window with its own settings. None when it is set to do nothing."""
+    if _fishing(pid):
+        AFK['last'][pid] = time.time()
+        return None
     o = (opts or afk_opts)(pid)
     act = o.get('menu') if o.get('in_menu') and o.get('menu') else (o.get('action') or action)
     if o.get('alternate') and act in ACTIONS:
@@ -129,7 +186,7 @@ def afk_late(pids, now=None):
 def anti_afk(pids, halt, say=print, every_s=600, action='jump', busy=None, main=None, opts=None):
     """Thread body: every every_s, a short action on each alt window. pids: list or callable."""
     busy = busy or (lambda: False)
-    AFK.update(on=True, every=every_s, since=time.time())
+    AFK.update(on=True, every=every_s, since=time.time(), action=action, pids=pids)
     try:
         while not halt.is_set():
             for pid in alts(pids, main):
@@ -139,6 +196,9 @@ def anti_afk(pids, halt, say=print, every_s=600, action='jump', busy=None, main=
                     return
                 if pid not in alts(pids, main):     # the wait can last hours: alt gone, its pid maybe the main's now
                     continue
+                if time.time() - AFK['last'].get(pid, 0) < every_s / 2:     # the main loop did it between fish
+                    continue
+                _quiet(halt.is_set)
                 ok = afk_one(pid, action, busy, opts)
                 if ok is not None:
                     say('Anti-AFK: alt %d %s' % (pid, 'kept active' if ok else 'skipped'))
@@ -186,7 +246,7 @@ k32.SetProcessWorkingSetSizeEx.restype = wintypes.BOOL
 
 
 def ram_cap(pid, mb):
-    """Hard RAM cap for one process until it closes: past it Windows pages memory out instead of growing."""
+    """Hard RAM cap for one process until it closes. Past it, Windows pages out instead of growing."""
     h = k32.OpenProcess(0x0100 | 0x0400, False, pid)        # SET_QUOTA | QUERY_INFORMATION
     if not h:
         return False
@@ -237,7 +297,7 @@ def tile(pids, size=(800, 600), main=None):
         u32.GetWindowRect(hwnd, ctypes.byref(o))
         u32.GetClientRect(hwnd, ctypes.byref(c))
         dw, dh = (o.right - o.left) - c.right, (o.bottom - o.top) - c.bottom
-        # do not reorder, do not activate, ignore the minimum size
+        # 0x0414 = NOZORDER|NOACTIVATE|NOSENDCHANGING (skips Roblox's minimum size)
         u32.SetWindowPos(hwnd, 0, x, y, size[0] + dw, size[1] + dh, 0x0414)
     return hwnds
 

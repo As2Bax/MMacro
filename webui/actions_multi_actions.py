@@ -1,4 +1,4 @@
-"""Accounts page buttons. Each takes (app, args)."""
+"""Accounts page buttons for multi_actions. Each runs on the Tk thread with (app, args)."""
 import game
 import multi_actions as ma
 from webui import settings

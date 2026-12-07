@@ -1,4 +1,4 @@
-"""Accounts page settings, saved in the config file."""
+"""Accounts page keys for multi_windows. store=cfg: kept in config.json, no tk var."""
 import re
 
 AFK_ACTIONS = ('', 'jump', 'ws', 'zoom', 'off')
@@ -6,7 +6,7 @@ MENU_ACTIONS = ('', 'skip', 'jump', 'ws', 'zoom')
 
 
 def _afk_accounts(app, v):
-    """Settings for each alt, by user id: action, menu, hold time, alternate."""
+    """{user_id: {action, menu, hold_ms, alternate}}"""
     if not isinstance(v, dict) or len(v) > 500:
         raise ValueError('needs a list of alts')
     for uid, o in v.items():
@@ -48,4 +48,5 @@ EXTRA = {
     'multi_logs_clean': _bool(),
     'multi_logs_h': _int(24, 1, 720),
     'multi_clock_start': _bool(),
+    'multi_fps_cap': _int(0, 0, 240),
 }

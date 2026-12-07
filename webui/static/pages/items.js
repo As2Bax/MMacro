@@ -124,7 +124,8 @@ function craftCard() {
   el.craft = h('div', { class: 'cl' });
   el.addCraft = h('select', { class: 'in', 'aria-label': 'Add an item' });
   el.addCraft.addEventListener('change', () => el.addCraft.value && put('craft_names', [...S.settings.craft_names, el.addCraft.value]));
-  return card({ title: 'Crafting' }, hp, auto,
+  const buy = when('craft_hp', toggle('craft_buy_lucky', 'Buy Lucky Potions', 'After each Heavenly Potion, walks to Flarg and buys the next lot. Off: the cauldron uses the Lucky Potions already in your bag, and Auto fishing is not needed'));
+  return card({ title: 'Crafting' }, hp, buy, auto,
     when('craft_on',
       row('Items', 'One turn each, in this order', sub(el.craft), el.addCraft),
       row('Each turn', 'Minutes on one item before the next', number('craft_every', { width: 72, label: 'Each turn' })),
@@ -180,6 +181,10 @@ function gameCard() {
   });
   el.quests = h('div');
   el.qNext = h('span', { class: 'n' });
+  el.brk = chips('quest_break_biomes', { label: 'Breakthrough biomes' });
+  el.brkRow = row('Breakthrough biomes', 'Only takes Biome Breakthrough quests for these. None picked: every biome', sub(el.brk));
+  el.res = chips('quest_res_biomes', { label: 'Resonance biomes' });
+  el.resRow = row('Resonance biomes', 'Only takes Resonance quests for these. None picked: every biome', sub(el.res));
   return card({ title: 'Memory Match and Quest Board', cls: 'wide' },
     toggle('memory_on', 'Auto Memory Match', "Walks to the Memory Match stand when it's ready (every 12 hours) and plays "
       + 'every pair from memory'),
@@ -188,8 +193,76 @@ function gameCard() {
     toggle('quest_on', 'Auto Quest Board', 'Auto claims and finishes quests. Toggle below'),
     when('quest_on', row('Next board visit', 'Also goes when the Quests dot shows or a quest is done', el.qNext), el.quests,
       toggle('quest_dismiss', 'Dismiss the rest', "Off: quests it won't do stay on the board and it pages past them"),
+      el.brkRow,
+      el.resRow,
+      toggle('quest_cap_on', 'Visit cap', 'Waits at least this long between board visits, unless a quest is ready to claim'),
+      when('quest_cap_on', row('Minutes between visits', null, number('quest_cap_min', { width: 72, label: 'Minutes between visits' }))),
+      row('Quests to dismiss', 'Comma-separated, e.g. Give Warp Potion to Jake. A quest with all those words is dismissed '
+        + 'instead of done. Tab fills in the quest shown; clicking away puts names right', questBox()),
       row('Player Hunt aura', 'Put on in the public server; its skills are spammed',
         text('hunt_aura', { width: 200, label: 'Player Hunt aura' }))));
+}
+
+// Quests to dismiss: Tab takes the suggested name; leaving the box (or Enter) fixes every name
+const words = s => s.toLowerCase().match(/[a-z0-9]+/g) || [];
+
+function closeness(a, b) {              // 0-1, edit distance against the longer string
+  const d = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = d[0];
+    d[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const keep = d[j];
+      d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = keep;
+    }
+  }
+  return 1 - d[b.length] / Math.max(a.length, b.length, 1);
+}
+
+function guess(typed, fix) {            // the quest `typed` means, or null; `fix` also allows typos
+  const t = typed.trim().toLowerCase();
+  const names = META.settings.quest_skip?.items || [];
+  if (!t) return null;
+  const same = names.find(n => n.toLowerCase() === t);
+  if (same) return same;
+  const starts = names.filter(n => n.toLowerCase().startsWith(t));
+  if (starts.length) return starts.sort((a, b) => a.length - b.length)[0];
+  const tw = words(t);
+  const has = names.filter(n => tw.every(w => words(n).some(x => x.startsWith(w))));
+  if (has.length === 1 || (has.length && !fix)) return has[0];
+  if (!fix || has.length) return null;
+  const runs = n => words(n).map((_, i, ws) => ws.slice(i, i + tw.length).join(' '));      // same number of words
+  const score = n => Math.max(closeness(t, n.toLowerCase()), ...runs(n).map(r => closeness(tw.join(' '), r)));
+  const best = names.map(n => [score(n), n]).sort((a, b) => b[0] - a[0])[0];
+  return best && best[0] >= 0.6 ? best[1] : null;
+}
+
+function questBox() {
+  const box = text('quest_skip', { width: 260, label: 'Quests to dismiss' });
+  const tip = h('div', { class: 'hp', style: 'min-height:1.2em;text-align:left' });
+  const last = () => box.value.split(',').pop();
+  const show = () => {
+    const g = document.activeElement === box && guess(last(), false);
+    tip.textContent = g && g.toLowerCase() !== last().trim().toLowerCase() ? 'Tab: ' + g : '';
+  };
+  box.addEventListener('input', show);
+  box.addEventListener('focus', show);
+  box.addEventListener('blur', () => { tip.textContent = ''; });
+  box.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || e.shiftKey) return;
+    const g = guess(last(), false);
+    if (!g) return;
+    e.preventDefault();
+    const parts = box.value.split(',');
+    parts[parts.length - 1] = (parts.length > 1 ? ' ' : '') + g;
+    box.value = parts.join(',');
+    show();
+  });
+  box.addEventListener('change', () => {       // capture: runs before the box saves
+    box.value = box.value.split(',').map(p => p.trim()).filter(Boolean).map(p => guess(p, true) || p).join(', ');
+  }, true);
+  return h('div', { style: 'display:flex;flex-direction:column;align-items:flex-end' }, box, tip);
 }
 
 function buildQuests() {
@@ -222,10 +295,10 @@ function showSkips() {
 
 // ------------------------------------------------------------------ page
 function decorate() {
-  for (const b of [...el.hold.querySelectorAll('.ch'), ...el.chPick.querySelectorAll('.ch')])
+  for (const b of [...el.hold.querySelectorAll('.ch'), ...el.chPick.querySelectorAll('.ch'), ...el.brk.querySelectorAll('.ch'), ...el.res.querySelectorAll('.ch')])
     (b.querySelector('.dt') || b.insertBefore(dot(''), b.firstChild)).style.background = colour(b.dataset.v);
-  el.hpHint.textContent = `Turns the recipe's Auto on at Stella's cauldron once, then buys ${info.luckies} Lucky Potions `
-    + 'at Flarg after each one is crafted. Needs Auto fishing';
+  el.hpHint.textContent = `Turns the recipe's Auto on at Stella's cauldron once. With Buy Lucky Potions on, buys `
+    + `${info.luckies} at Flarg after each one is crafted (needs Auto fishing)`;
   el.pop._sig = null;
   drawPop(true);
 }
@@ -254,5 +327,7 @@ export default {
     el.qNext.textContent = q === false || q === undefined ? 'Soon after Start' : q === null ? 'On the Quests dot (slots full)'
       : q < 60 ? 'Going now' : `In ${Math.ceil(q / 60)} min`;
     for (const sw of el.kinds || []) if (sw !== document.activeElement) sw.checked = (st.quest_kinds || []).includes(sw._k);
+    el.brkRow.hidden = !(st.quest_kinds || []).includes('biome');     // only with Biome Breakthrough on
+    el.resRow.hidden = !(st.quest_kinds || []).includes('resonance');
   },
 };

@@ -1,4 +1,4 @@
-"""Items page: lookups for its pickers and the reward pictures."""
+"""Items page: the lookups its pickers need (biome colours, Drive names, hints) and the reward pictures."""
 import base64
 import io
 import os
@@ -19,7 +19,7 @@ def info(app, args):
 
 
 def rewards(app, args):
-    """[{name, label, pic}] for the skip picker. pic is a small PNG data URL, cut above the amount."""
+    """[{name, label, pic}] for the skip picker; pic is a small PNG data URL cut above the amount."""
     m = mod(app)
     out = []
     for name in m.memmatch.rewards():

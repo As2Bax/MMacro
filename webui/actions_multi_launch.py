@@ -1,4 +1,4 @@
-"""Accounts page buttons. Each takes (app, args)."""
+"""Accounts page buttons for multi_launch. Each runs on the Tk thread with (app, args)."""
 from webui.actions_macro import _alt
 from webui.settings import mod
 

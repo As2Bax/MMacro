@@ -1,4 +1,4 @@
-"""Button boxes scaled to the Roblox window, then found by sight once per window size."""
+"""Button boxes from gui_points.json, scaled to the Roblox window, then found by sight once per window size."""
 import base64
 import bisect
 import ctypes
@@ -33,7 +33,7 @@ NAMES = {(2560, 1440): '1440p fullscreen', (2560, 1369): '1440p windowed', (1920
 
 
 WINDOWS = ('auraStorage', 'inventory', 'dailyRewards')     # buttons in a centred, width-scaled window
-TOPBAR = 58                                                 # Roblox top bar, not scaled
+TOPBAR = 58                                                 # Roblox top bar at 100% display scale
 FRAMES = {      # fixed-shape windows: (left, top, width) on a w x h client
     'merchantShop': lambda w, h: (0.95 * w - min(w / 2, h * 1.15), h / 2 - min(w / 2, h * 1.15) / 4.6,
                                   min(w / 2, h * 1.15)),
@@ -65,7 +65,7 @@ def _bar_box(name, ow, oh):
     bw = _lerp(ws, [r[4] for r in rows], ow)
     bh = _lerp(ws, [r[5] for r in rows], ow)
     cx = ow / 2 + _lerp(ws, [l + a / 2 - w / 2 for w, h, l, t, a, b in rows], ow)
-    cy = 0.797 * oh - _lerp(ws, [0.797 * h - t - b / 2 for w, h, l, t, a, b in rows], ow)
+    cy = 0.797 * oh - _lerp(ws, [0.797 * h - t - b / 2 for w, h, l, t, a, b in rows], ow)   # bottom at 0.797 of height
     return cx - bw / 2, cy - bh / 2, bw, bh
 
 
@@ -86,7 +86,7 @@ def rule_box(name):
     if cw <= 0 or ch <= 0:
         return None
     s = game.window_scale(w)
-    own = (round(cw / s), round(ch / s))        # before DPI stretch
+    own = (round(cw / s), round(ch / s))        # Roblox layout size, before DPI stretch
     size = own if own in _sizes() else _nearest(*own)
     l, t, bw, bh = _sizes()[size][name]
     if name.startswith(WINDOWS) and own not in _sizes():
@@ -112,15 +112,15 @@ def rule_box(name):
     return (round(x0 + l * sx), round(y0 + t * sy), round(x0 + (l + bw) * sx), round(y0 + (t + bh) * sy))
 
 
-SURE = 0.7          # sight score (the lower of edges and brightness) that counts as found
-REACH = 0.03        # how far from its rule spot a button is looked for, share of client height
+SURE = 0.7          # sight score (lower of edges and brightness) that counts as found
+REACH = 0.03        # how far from the rule spot to look, share of client height
 REACH_EXACT = 0.01  # same at a size with exact stored boxes
 SCALES = np.arange(0.8, 1.26, 0.03)     # size against the rule box, then 0.25% steps around the best
 BUSY = 0.3          # a spot needs this share of the picture's edge detail (plain areas match anything)
 RETRY_S = 30.0      # a window that was not up is looked for again after this
 AGREE = 2           # px two looks may differ by (a window still sliding in moves more)
 SAME_PX = 3         # sight this close to the rule spot just confirms it (scaled text wobbles a few px)
-SEEN_BY = (     # window -> part found by sight; its other buttons follow it
+SEEN_BY = (     # window: the part sight finds; its other buttons keep their place in it
     ('mainInterface', 'mainInterfaceInventory'), ('inventory', 'inventoryItemsTab'),
     ('auraStorage', 'auraStorageAuraRegularTab'),
     ('fishingShop', 'fishingShopSellTab'), ('fishingMinigameResult', 'fishingMinigameResultHeaderLabel'),
@@ -138,7 +138,7 @@ def seen_by(name):
 
 
 def _real(w):
-    """A real window, not a test stand-in."""
+    """A real window (stand-ins from tests aren't saved)."""
     try:
         return bool(ctypes.windll.user32.IsWindow(w.hwnd))
     except Exception:
@@ -159,7 +159,8 @@ def _save():
 
 
 def _key(w):
-    return '%dx%d' % tuple(game.client_rect(w)[2:4])
+    s = game.window_scale(w)          # spots found at one display scale don't hold at another
+    return '%dx%d' % tuple(game.client_rect(w)[2:4]) + ('' if abs(s - 1) < 0.01 else '@%d' % round(s * 100))
 
 
 def forget(name=None):
@@ -332,7 +333,7 @@ def choice(colour):
         return None
     # biggest patch only: an aura glow can't drag it
     patches = game._group(mask, (b[0], b[1]), 6, 12, 30)
-    # buttons are thin outlines; grass or bricks fill far more
+    # buttons are outlines + text (~5% of the row); grass or bricks fill far more
     if not patches or patches[0][2] > 0.1 * mask.size:
         return None
     return int(patches[0][0]), int(patches[0][1])

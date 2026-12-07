@@ -1,4 +1,4 @@
-"""Accounts page data, read every second."""
+"""Accounts page data for multi_admin, read every second on the Tk thread."""
 import time
 
 import multi_admin as A

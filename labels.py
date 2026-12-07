@@ -17,7 +17,7 @@ STEP = 1.1               # coarse sizes, then 2% steps
 SHARP = 1.0
 SLACK = (2, 0.02)        # letter run slack: px, share of width
 ROUGH = 14
-COVER = 0.5              # full credit needs this share of outline colour, or letter contrast
+COVER = 0.5              # full credit: this share of outline colour, or letter contrast
 NEAR = 40                # this far from a fill/outline blend: not text
 
 _masks, _cache = {}, {}
@@ -194,7 +194,7 @@ def find(img, name, pxs, box=None, plane=None, ring=False):
     f = min(1.0, BIG / min(pxs))
     g = plane(img) if plane else np.ascontiguousarray(img.max(axis=2), np.float32)
     g = resize(g, f)
-    g = unlined(g, 0.8 * max(pxs) * f + 4, 0.9 * max(pxs) * f + 4)
+    g = unlined(g, 0.8 * max(pxs) * f + 4, 0.9 * max(pxs) * f + 4)       # letters: 0.6 em wide, 0.75 em tall
     if g.std() < 1.0:
         return top
     if ring and (g > 64).sum() < 0.2 * outline(name, min(pxs)) * f:
@@ -363,7 +363,7 @@ def selector(img, W, H, want=None, picked=None):
     s = 0.01 * h + 3
     status_y = my + 0.5 * h - 0.02 * 0.913 * h - 0.0375 * 0.913 * h
     calls = {}                    # warnings use their own red
-    for name, extra, c in (('RECHARGING...', 2.4, WARN), ('CONNECTION UNSTABLE', 0.0, WARN),     # room for ' 75%'
+    for name, extra, c in (('RECHARGING...', 2.4, WARN), ('CONNECTION UNSTABLE', 0.0, WARN),     # 2.4 em: ' 75%'
                            ('BIOME SELECTOR IS READY TO BE USED', 0.0, colour[0]),
                            ('SENDING REQUEST...', 0.0, colour[0]), ('REQUEST SENT', 0.0, colour[0])):
         p = near(name, lw, 0.075 * 0.913 * h, extra)
@@ -401,7 +401,7 @@ def selector(img, W, H, want=None, picked=None):
             found.append((name, at))
         elif want in close + [name]:
             return None
-    rw = 0.7 * lw                                           # Confirm: left of the pair, lower down
+    rw = 0.7 * lw                                           # Confirm: left of a 0.7 x 0.1 pair, 0.7 down
     p = near('Confirm', 0.48 * rw, 0.1 * lh)
     v, at, _ = find(img, 'Confirm', p, around('Confirm', p, lx + lw / 2 - 0.26 * rw, ly + 0.7 * lh, s, s),
                     tinted(colour[0], (0, 0, 0)), True)

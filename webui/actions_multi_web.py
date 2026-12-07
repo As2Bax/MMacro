@@ -1,4 +1,4 @@
-"""Accounts page buttons. Each takes (app, args)."""
+"""Accounts page buttons for multi_web. Each runs on the Tk thread with (app, args)."""
 import threading
 
 import multi_accounts
@@ -14,7 +14,7 @@ def job(app):
 
 
 def keep(app, accounts):
-    """Save rotated cookies and new links to the saved alts (links only where none was saved)."""
+    """Tk thread: rotated cookies and new links (only where there was none) go into the saved alts."""
     new = {str(a.get('user_id')): a for a in accounts}
     changed = False
     for a in app.alts:
@@ -31,7 +31,7 @@ def keep(app, accounts):
 
 
 def _start(app, what, work, need_alts=True):
-    """Runs in the background on copies of the alts. Only one run at a time."""
+    """work(accounts, say) on its own thread with copies of the alts; one run at a time."""
     j = job(app)
     if j['busy']:
         raise ValueError('still busy with %s' % j['what'])
@@ -46,7 +46,7 @@ def _start(app, what, work, need_alts=True):
     def run():
         try:
             work(accounts, say)
-        except Exception as e:      # Roblox replies never include the cookie
+        except Exception as e:      # Roblox answers never carry the cookie
             say('Stopped: %s' % (e if isinstance(e, (OSError, ValueError)) else type(e).__name__))
 
         def done():
@@ -64,7 +64,7 @@ def _closed(code):
 
 
 def login(app, args):
-    """Roblox's own sign-in page. You sign in there. Nothing you type is read or kept."""
+    """Roblox's own sign-in page; the user signs in there. Nothing typed is read or kept."""
     def work(accounts, say):
         got = []
         code = mw.browser({'url': mw.LOGIN, 'title': 'Sign in to Roblox'}, got.append)
@@ -82,7 +82,7 @@ def open_browser(app, args):
         raise ValueError('no such alt')
     m = settings.mod(app)
 
-    def rotated(cookie):            # only a sign-in still on this alt
+    def rotated(cookie):            # only a sign-in that is still this alt
         try:
             same = multi_accounts.whoami(cookie)[0] == uid
         except (OSError, ValueError):
@@ -110,7 +110,7 @@ def block(app, args):
 
 
 def links(app, args):
-    """Finds each alt's private server. Makes one only if create=True and the price matches the page."""
+    """Finds each alt's own private server. Makes one only with create=True and the price the page showed."""
     create, price = args.get('create'), args.get('price')
     if create is True:
         if not isinstance(price, int) or isinstance(price, bool) or not 0 <= price <= PRICE_MAX:

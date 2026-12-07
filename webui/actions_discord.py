@@ -1,4 +1,4 @@
-"""Discord page: send a test. The page shows the result."""
+"""Discord page: Send a test whose answer the page can show (live_discord reads it)."""
 import itertools
 
 from webui import settings
@@ -8,7 +8,7 @@ _ids = itertools.count(1)
 
 
 def hook_test(app, args):
-    """Tk send_test embed. Result lands in app._web_hook_test. Never put the URL in the text."""
+    """The tk send_test embed; ok or why it failed lands in app._web_hook_test. The URL never goes in the text."""
     m = mod(app)
     url = m.clean_url(app.webhook.get())
     if not url.startswith('https://'):
@@ -16,7 +16,7 @@ def hook_test(app, args):
     n = next(_ids)
 
     def done(state, text):
-        app._web_hook_test = {'n': n, 'state': state, 'text': text}  # one assignment, safe from the post thread
+        app._web_hook_test = {'n': n, 'state': state, 'text': text}     # one assignment, safe from the post thread
 
     def failed(why):
         why = why.replace(url, 'the webhook')

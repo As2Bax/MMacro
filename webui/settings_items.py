@@ -1,4 +1,4 @@
-"""Items page keys saved outside the tk vars: Memory Match rewards to skip."""
+"""Items page keys the tk page saves outside its vars: the Memory Match rewards to skip."""
 import os
 
 from webui.settings import _names, mod
@@ -23,12 +23,21 @@ def _skip_get(app):
 def _skip_set(app, v):
     m = mod(app)
     _names(v, set(m.memmatch.rewards()))
-    m.game.save_settings({'memory_skip': sorted(v)})     # same format as the tk picker
+    m.game.save_settings({'memory_skip': sorted(v)})     # as the tk picker saves it
 
 
 EXTRA = {
     'memory_skip': dict(kind='list', get=_skip_get, set=_skip_set, items=lambda app: mod(app).memmatch.rewards()),
     'quest_dismiss': dict(kind='bool'),
+    # read by the run from config.json: no tk widgets
+    'quest_break_biomes': dict(kind='multi', store='cfg', default=[],
+                               choices=lambda app: [(b, mod(app).pretty(b)) for b in mod(app).questboard.BREAK_BIOMES],
+                               check=lambda app, v: _names(v, set(mod(app).questboard.BREAK_BIOMES))),
+    'quest_res_biomes': dict(kind='multi', store='cfg', default=[],
+                             choices=lambda app: [(b, mod(app).pretty(b)) for b in mod(app).questboard.RES_BIOMES],
+                             check=lambda app, v: _names(v, set(mod(app).questboard.RES_BIOMES))),
+    'quest_cap_on': dict(kind='bool', store='cfg', default=False),
+    'quest_cap_min': dict(kind='int', store='cfg', lo=5, hi=1440, default=30),
     'chalice_on': dict(kind='bool'),
     'chalice_biomes': dict(kind='multi', attr='chalice_pick',
                            choices=lambda app: [(b, mod(app).pretty(b)) for b in app.chalice_pick]),

@@ -1,5 +1,7 @@
-"""Webhooks for the alt accounts: pick accounts and a mode per biome, merchant and player posts,
-each webhook has its own queue that waits out Discord's rate limits. Also an hourly accounts report."""
+# Ported from M.J.JARAM (https://github.com/ManasAarohi1/M.J.JARAM) by Jirach1, Cresqnt and Manas.
+# Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
+"""Multi-account webhooks: many webhooks with chosen accounts and per-biome modes, merchant / player
+webhooks, one queue per webhook that waits out Discord's rate limits, and an hourly accounts report."""
 import json
 import math
 import re
@@ -16,16 +18,16 @@ import multi_scope
 
 MODES = ('off', 'post', 'ping')
 SINISTER = ('Boss', 'Sinister P.')
-MAX_WAIT_S = 60.0           # drop a post that waits longer than this for a rate limit
-PLAYER_BATCH_S = 60.0       # player joins on one server go out as one post
+MAX_WAIT_S = 60.0           # longer rate-limit wait: the post is dropped
+PLAYER_BATCH_S = 60.0       # player joins in one server go out as one post
 REPORT_S = 3600.0
 URL = re.compile(r'https://\S{3,400}')
 ROLE = re.compile(r'\d{5,25}')
 HEX = re.compile(r'#[0-9a-fA-F]{6}')
 
 _lock = threading.Lock()
-_q = {}                     # url -> posts waiting to go out
-_until = {}                 # url -> time it may send again ('' = all webhooks)
+_q = {}                     # url -> posts waiting; present while its sender thread runs
+_until = {}                 # url -> monotonic time it may send again ('' = every webhook)
 _players = {}               # server -> names waiting to be posted
 STATS = {'sent': 0, 'failed': 0, 'limited': 0}
 _open = urllib.request.urlopen
@@ -42,9 +44,9 @@ def clean(url):
     return ''.join((url or '').split())
 
 
-# ---------------------------------------------------------------- sending
+# ---------------------------------------------------------------- the gate (#51)
 def send(url, payload, files=None, on_error=None, on_ok=None):
-    """Send a post. Posts to one webhook go one at a time, never faster than Discord allows."""
+    """Same call as app._post. Posts to one webhook go one at a time, never faster than Discord allows."""
     if not url:
         return
     with _lock:
@@ -70,7 +72,7 @@ def _drain(url):
             item = _q[url].pop(0)
         try:
             _deliver(url, *item)
-        except Exception:                           # keep the thread alive: the url stays queued until it ends
+        except Exception:                           # keep the thread alive: the url stays queued till it ends
             STATS['failed'] += 1
 
 
@@ -87,7 +89,7 @@ def _body(payload, files):
 
 
 def _pause(url, headers, limited=None):
-    """Hold this webhook (or all of them on a global limit) for as long as Discord says. `limited` is the body of a 429 reply."""
+    """Stop this webhook (or all on a global limit) for as long as Discord says. `limited` = a 429's body."""
     wait, every = 0.0, False
     if limited is not None:
         try:
@@ -100,7 +102,7 @@ def _pause(url, headers, limited=None):
         except (TypeError, ValueError):
             wait = 1.0
         if not math.isfinite(wait) or wait <= 0:
-            wait = 1.0                              # a 429 always means wait
+            wait = 1.0                              # a 429 always waits
         every = bool(got.get('global')) or str(headers.get('X-RateLimit-Global', '')).lower() == 'true'
     elif headers.get('X-RateLimit-Remaining') == '0':
         try:
@@ -145,7 +147,7 @@ def _deliver(url, payload, files, on_error, on_ok, queued):
                 continue
             if e.code < 500 or tries >= 2:
                 return fail('HTTP %d' % e.code)
-        except TimeoutError:                        # Discord may have posted it already: a resend could ping twice
+        except TimeoutError:                        # Discord may have posted it: a resend could ping twice
             return fail('timed out')
         except Exception as e:                      # network: try again
             if tries >= 2:
@@ -200,7 +202,7 @@ def mode_of(hook, name, rare):
 
 
 def event(app, kind, name, server, data):
-    """Handle one event from the accounts. Never raises."""
+    """Every multi_scope event (see the snippet in App._alt_event). Never raises."""
     try:
         _event(app, kind, name, server, data)
     except Exception as e:
@@ -268,7 +270,7 @@ def _flush_players(app, server, url):
                                          ('Accounts', ', '.join(row.get('accounts', [])) or '-', True)])
 
 
-# ---------------------------------------------------------------- hourly report
+# ---------------------------------------------------------------- hourly report (#52)
 def report(app, now=None):
     alts = list(app.alts)
     running = len(multi_accounts.RUN)
@@ -296,7 +298,7 @@ def _hourly(app, halt, say):
 
 
 def jobs(app, halt, say):
-    """Background threads for the alts: [(target, args)]. halt is a threading.Event."""
+    """Thread bodies to run next to the alts: [(target, args)]. halt is a threading.Event."""
     return [(_hourly, (app, halt, say))]
 
 

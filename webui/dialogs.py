@@ -1,4 +1,5 @@
-"""Swap tk message boxes for web page toasts and dialogs while the web UI is on."""
+"""With the web UI on, tk is hidden, so tk message boxes would open out of sight and hold the app.
+install() swaps them: show* become page toasts, ask* become page dialogs answered with 'dialog.answer'."""
 import itertools
 import queue
 import threading
@@ -25,7 +26,7 @@ ASKS = {                        # buttons, safe answer (always the last button)
 
 
 def _drain(app):
-    """Run queued app updates while a dialog is open."""
+    """App._pump's body: the pump itself waits under this dialog, and the page's calls queue behind it."""
     try:
         while True:
             app._apply(app.updates.get_nowait())
@@ -38,7 +39,7 @@ def _drain(app):
 
 
 def _wait(done):
-    """Wait while Tk keeps running, so page calls still get answered."""
+    """Wait for the page with Tk still running, so the page's calls still get answered."""
     app, end = _app, time.monotonic() + TIMEOUT_S
     if app is None or threading.current_thread() is not threading.main_thread():
         done.wait(TIMEOUT_S)

@@ -1,4 +1,4 @@
-// Accounts page, shown only when multi-account mode is on.
+// Accounts (multi-account mode): the tk Accounts page. The shell shows it only while multi_on.
 import { h, card, row, toggle, number, button, buttons, dot, swap, enterList, enter, animateNumber, modal, api, toast, S, META } from '../app.js';
 import { ask, below, cap } from './macro.js';
 import p_launch from './accounts_launch.js';
@@ -9,11 +9,11 @@ import p_hooks from './accounts_hooks.js';
 import p_sol from './accounts_sol.js';
 import p_actions from './accounts_actions.js';
 import p_web from './accounts_web.js';
-const PARTS = [p_launch, p_admin, p_windows, p_cpu, p_hooks, p_sol, p_actions, p_web];     // one part per feature
+const PARTS = [p_launch, p_admin, p_windows, p_cpu, p_hooks, p_sol, p_actions, p_web];     // M.J.JARAM features, one file each
 
 let el = {};
 
-function seg(key, label) {          // one choice setting, the thumb slides to the picked one
+function seg(key, label) {          // one of a choice setting, thumb slides to the picked one
   const choices = META.settings[key]?.choices || [];
   const thumb = h('span', { class: 'sg-thumb', 'aria-hidden': 'true' });
   const btns = choices.map(([v, l]) => h('button', { class: 'sg-b', type: 'button', 'data-v': v, 'aria-pressed': 'false', text: l }));
@@ -51,7 +51,7 @@ function addForm() {
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const value = input.value;
-    input.value = '';               // cleared as soon as it is sent
+    input.value = '';               // as the tk box: cleared the moment it is sent
     if (!value.trim()) { said.textContent = 'Paste the cookie first'; input.focus(); return; }
     said.textContent = '';
     go.disabled = true;
@@ -73,7 +73,7 @@ function addForm() {
   return form;
 }
 
-const uptime = s => s >= 3600 ? `${s / 3600 | 0}h ${String((s / 60 | 0) % 60).padStart(2, '0')}m` : `${s / 60 | 0}m`;   // updates once a minute
+const uptime = s => s >= 3600 ? `${s / 3600 | 0}h ${String((s / 60 | 0) % 60).padStart(2, '0')}m` : `${s / 60 | 0}m`;   // per minute: one cross-fade a minute
 
 function altRow(a) {
   const sw = h('input', { class: 'sw', type: 'checkbox', 'aria-label': 'Use ' + a.name });
@@ -89,9 +89,9 @@ function altRow(a) {
       await api.do('remove_alt', { user_id: a.id });
   });
   const up = button('Up', async () => {
-    if (await api.do('alt_up', { user_id: a.id })) setTimeout(() => enter(r, 4), 200);    // shows after the next refresh moves it
+    if (await api.do('alt_up', { user_id: a.id })) setTimeout(() => enter(r, 4), 200);    // lands after the next poll moves it
   }, { title: 'Start this alt earlier' });
-  const server = button('Server', async () => {      // the saved link is never sent back to the page
+  const server = button('Server', async () => {      // the saved link never comes back to the page
     const link = await modal({ title: `${a.name}'s server`, field: { value: '' }, safe: null,
       text: 'Paste a private server link for this alt only. Leave it empty to use your main server.',
       buttons: [['Cancel', null], ['Save', true]] });
@@ -99,9 +99,18 @@ function altRow(a) {
     const own = await api.do('alt_link', { user_id: a.id, link: link.trim() });
     toast(own ? `${a.name} uses its own server` : `${a.name} uses your main server`, 'good');
   }, { title: 'Its own private server' });
+  const win = h('select', { class: 'in', 'aria-label': 'Window for ' + a.name, hidden: true },
+    h('option', { value: 1, text: 'Window 1' }), h('option', { value: 2, text: 'Window 2' }));
+  win.addEventListener('change', async () => {      // the next poll shows what was saved
+    win._busy = true;
+    try { await api.do('alt_window', { user_id: a.id, window: +win.value }); }
+    catch (e) { toast(cap(e.message), 'bad', 5000); }
+    win._busy = false;
+  });
   const r = h('div', { class: 'alt' }, sw, h('span', { class: 'name', text: a.name, title: a.name }), status,
-    buttons(up, server, remove));
+    buttons(win, up, server, remove));
   r._sw = sw;
+  r._win = win;
   r._status = status;
   return r;
 }
@@ -115,10 +124,15 @@ export default {
 
     el.form = addForm();
     el.list = h('div', { class: 'alts' });
+    el.split = row('Accounts per window', 'Spreads your accounts over the windows, this many in each. More windows let more accounts fish at once',
+      number('bg_per_window', { width: 64, label: 'Accounts per window' }), button('Split', 'alts_split'));
+    el.split.hidden = true;
     const alts = card({ cls: 'alts-card' },
       h('div', { class: 'head' }, h('h2', { class: 'h', text: 'Alts' }),
         buttons(button('Add', () => el.form._open()), button('Import from Roblox Account Manager', 'import_alts'))),
-      el.form, el.list);
+      h('p', { class: 'hp', text: 'Your main account is the one Roblox is signed in to on this PC; MMacro opens it '
+        + 'itself. Add only your other accounts here: one signed in on both would keep kicking itself' }),
+      el.split, el.form, el.list);
 
     el.seg = seg('multi_afk_action', 'Anti-AFK action');
     const opts = card({},
@@ -165,6 +179,8 @@ export default {
     animateNumber(el.count, running);
     el.countText.textContent = ` of ${alts.length} running`;
 
+    const wins = L.windows ? L.launch_rows || [] : [];     // window picking only with the other account's window in use
+    el.split.hidden = !L.windows;
     enterList(el.list, alts.length ? alts : [null], a => a ? a.id + '\n' + a.name : '', a => a ? altRow(a)
       : h('p', { class: 'empty', text: 'No alts yet: add one with its .ROBLOSECURITY cookie, or import them' }));
     for (const r of el.list.children) {
@@ -172,6 +188,9 @@ export default {
       if (!a) continue;
       if (!r._sw._busy) r._sw.checked = a.on;
       r.classList.toggle('off', !a.on);
+      const w = wins.find(x => x.id === a.id);
+      r._win.hidden = !w;
+      if (w && !r._win._busy) { r._win.value = w.window; r._win.disabled = w.main; }
       const facts = [a.running ? 'Running ' + uptime(a.up) : 'Stopped', a.restarts ? `${a.restarts} restart${a.restarts > 1 ? 's' : ''}` : '',
         a.link ? 'own server' : '', a.server];
       const now = [...facts, a.biome, a.colour].join('\n');

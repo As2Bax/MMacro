@@ -17,10 +17,10 @@ import game
 FPS = 20
 BEFORE_S = 90            # log shows the aura after its cutscene
 AFTER_S = 30
-HEIGHTS = {'768p': 768, '1080p': 1080, '1440p': 1440, '4K': 2160}
+HEIGHTS = {'768p': 768, '1080p': 1080, '1440p': 1440, '4K': 2160}     # two minutes of frames in memory
 HEIGHT = 768
 QUALITY = 75
-SHOT_S = 5               # embed picture from this long before the log line
+SHOT_S = 5               # embed picture this long before the log line
 CLIP_DIR = os.path.join(game.APP_DIR, 'clips')
 
 _table = None
@@ -52,7 +52,7 @@ def _read(body):
 
 
 def _load():
-    """The built-in list, with the fetched one on top (it can add and change, never remove)."""
+    """Built-in list, then the fetched one on top (adds and changes, never removes)."""
     here = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
     auras = {}
     for path in (os.path.join(here, 'auras.json'), LIVE):
@@ -201,7 +201,7 @@ def press_keys(text):
                                          time=0, dwExtraInfo=0))
         game.u32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
 
-    with game.INPUT_LOCK:                   # no other input mid-press
+    with game.INPUT_LOCK:                   # keep macro input out of the middle
         try:
             for code in mods + [vk]:
                 send(code, False)

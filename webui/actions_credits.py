@@ -1,4 +1,4 @@
-"""Activity and credits page content, read once when the page opens."""
+"""Activity and credits page: what App._credits_card shows, asked once when the page opens."""
 import base64
 import os
 
@@ -7,7 +7,7 @@ from webui.settings import mod
 PEOPLE = (('axolotl.png', 'Manas', 'Solo developer and creator of MMacro'),
           ('coteab.png', '@criticize.', 'Fishing logic from Coteab',
            'took like 2% but he wants to aurafarm so hes on here now ig'),
-          ('jirach1.gif', 'Jirach1', 'Multi-account mode from M.J.JARAM'))
+          ('jirach1.gif', 'Cresqnt and Jirach1', 'Multi-account mode from M.J.JARAM'))
 
 
 def _picture(m, name):
@@ -15,7 +15,7 @@ def _picture(m, name):
         with open(os.path.join(os.path.dirname(os.path.abspath(m.__file__)), name), 'rb') as f:
             return 'data:image/%s;base64,' % name.rsplit('.', 1)[-1] + base64.b64encode(f.read()).decode()
     except OSError:
-        return None                         # the card leaves the picture out too
+        return None                         # the tk card leaves the picture out too
 
 
 def credits(app, args):

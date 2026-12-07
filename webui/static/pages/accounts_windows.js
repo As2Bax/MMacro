@@ -1,4 +1,4 @@
-// Accounts page: alt windows, Anti-AFK per alt, RAM, Roblox settings, logs, Windows tools.
+// Accounts page part: alt windows, Anti-AFK per alt, RAM, Roblox settings, logs, Windows tools.
 import { h, card, row, toggle, number, select, button, buttons, modal, api, toast, S } from '../app.js';
 import { ask, below, cap } from './macro.js';
 
@@ -15,7 +15,7 @@ function pick(opts, label, value, on) {
   return s;
 }
 
-function afkSet(id, k, v) {         // one alt's option, saved; defaults are left out
+function afkSet(id, k, v) {         // one alt's option into multi_afk_accounts; defaults are left out
   const all = structuredClone(S.settings.multi_afk_accounts || {});
   const o = all[id] = { ...(all[id] || {}), [k]: v };
   for (const [kk, vv] of Object.entries(o)) if (vv === '' || vv === false) delete o[kk];
@@ -130,6 +130,8 @@ function settingsCard() {
   el.rs = h('div', { style: 'display:none;flex-direction:column;gap:8px;padding-top:8px' });
   return card({ title: 'Roblox settings' },
     h('p', { class: 'hp', text: 'One settings file for every account on this Windows user, your main too' }),
+    row('FPS limit', 'Every Roblox opened after Start runs at most this, walks timed to it. 0 for no limit, 10 at least (below that most fish get away), 20 or more catches best',
+      number('multi_fps_cap', { width: 64, label: 'FPS limit' })),
     row('Lock', "Read-only, so Roblox can't change them back", el.lock),
     row('Profiles', 'Saved copies of your Roblox settings', line(el.prof, saveAs, apply, del)),
     row('Edit values', 'Every value in the settings file', button('Open', openEditor)),

@@ -1,4 +1,4 @@
-"""Accounts page settings, saved in the config file."""
+"""Accounts page keys for multi_launch. store=cfg: kept in config.json, no tk var."""
 
 EXTRA = {
     'multi_gate': dict(kind='bool', store='cfg', default=True),

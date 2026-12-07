@@ -1,4 +1,4 @@
-"""Accounts page data, read every second."""
+"""Accounts page data for multi_web, read every second on the Tk thread."""
 from webui.actions_multi_web import job
 
 

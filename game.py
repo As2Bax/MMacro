@@ -6,6 +6,7 @@ import difflib
 import glob
 import io
 import json
+import marshal
 import math
 import os
 import random
@@ -25,7 +26,7 @@ from mousekey import MouseKey
 from PIL import Image, ImageGrab
 from pynput.keyboard import Controller as KeyboardController, Key, KeyCode
 
-ABORT = False            # set when Stop is pressed
+ABORT = False            # set by Stop
 
 # ================================================================ settings
 APP_DIR = os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"), "MMacro")
@@ -44,10 +45,10 @@ DEFAULTS = {
     "eden_on": False,
     "eden_ping": "",          # Discord id to ping
     "eden_record": False,     # record 60 s when Eden shows
-    "eden_path": True,        # walk to Eden and sign the contract
-    "merchant_on": False,     # detect the merchant
+    "eden_path": True,        # walk to Eden, sign contract
+    "merchant_on": False,     # via Roblox's cache
     "collect_on": False,
-    "collect_merchants": ["Jester", "Mari", "Rin"],
+    "collect_merchants": ["Jester", "Mari"],
     "buy_items": {},
     "buy_list": "",
     "fish_on": False,
@@ -66,14 +67,26 @@ def _kind(value):
     return "bool" if isinstance(value, bool) else "number" if isinstance(value, (int, float)) else type(value).__name__
 
 
+_loaded = (None, None)   # (file stat, settings as marshal bytes): reread only when the file changes
+
+
 def load_settings():
-    """Settings, with anything unreadable or the wrong type left at its default."""
+    """Settings, with anything unreadable or the wrong type left at its default. Each call gets its own copy."""
+    global _loaded
+    try:
+        st = os.stat(CONFIG_FILE)
+        key = (CONFIG_FILE, st.st_mtime_ns, st.st_size, st.st_ino)     # another MMacro's save is a new file
+    except OSError:
+        key = None
+    if key is not None and key == _loaded[0]:
+        return marshal.loads(_loaded[1])
     cfg = dict(DEFAULTS)
     try:
         with open(CONFIG_FILE, encoding="utf-8") as f:
             stored = json.load(f)
         if isinstance(stored, dict):
             cfg.update({k: v for k, v in stored.items() if k not in DEFAULTS or _kind(v) == _kind(DEFAULTS[k])})
+        _loaded = key, marshal.dumps(cfg)
     except (OSError, ValueError):
         pass
     return cfg
@@ -88,7 +101,7 @@ def save_settings(cfg):
         merged = load_settings()
         merged.update(cfg)
         os.makedirs(APP_DIR, exist_ok=True)
-        tmp = CONFIG_FILE + ".tmp"
+        tmp = "%s.%d.tmp" % (CONFIG_FILE, os.getpid())     # Background mode: two MMacros may save at once
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(merged, f, indent=2)
         for attempt in range(10):
@@ -169,9 +182,9 @@ def time_from_line(line):
     return stamp.replace(tzinfo=datetime.timezone.utc).timestamp()
 
 
-TRAY_MARK = b"AppState/TrayMode"    # log written by the tray icon
-GAME_MARK = b"! Joining game"       # tray games write it too
-_tray = {}                          # path -> False (a game log) or how far it was read
+TRAY_MARK = b"AppState/TrayMode"    # tray icon's own player log
+GAME_MARK = b"! Joining game"       # tray games keep using it
+_tray = {}                          # path -> False (game log) or bytes read
 
 
 def tray_log(path):
@@ -230,7 +243,6 @@ def player_logs(log_dir=LOG_DIR):
     found, alts = [], _alts('log')
     for d in log_dirs(log_dir):
         try:
-            # skip the crash log
             with os.scandir(d) as entries:
                 found += [(e.stat().st_mtime, e.path) for e in entries
                           if e.name.endswith(".log") and "_Player_" in e.name and "CrashHandler" not in e.name]
@@ -244,10 +256,10 @@ def newest_log(log_dir=LOG_DIR):
     return names[0] if names else None
 
 
-STUB_QUIET_S = 10        # quiet this long = launcher stopped
+STUB_QUIET_S = 10        # quiet this long = dead launch stub
 
 
-_joined = {}             # path -> True or how far it was read
+_joined = {}             # path -> True or bytes read
 
 
 def joined_log(path):
@@ -297,7 +309,7 @@ def follow(stop, log_dir=LOG_DIR, poll=1.0):
                         path, handle = latest, new
                         if path in sizes:               # seen: resume
                             handle.seek(min(sizes[path], _stat(path, "st_size")))
-                        else:                           # new: read all (a merchant can show on join)
+                        else:                           # new: read all (merchant on join)
                             handle.seek(0, os.SEEK_END if _stat(path, "st_ctime") < began else os.SEEK_SET)
                 sizes = {n: _stat(n, "st_size") for n in logs}
             line = None
@@ -352,7 +364,7 @@ class IN(ctypes.Structure):
 
 u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.c_void_p]
 u32.GetWindowThreadProcessId.restype = wintypes.DWORD
-u32.GetForegroundWindow.restype = wintypes.HWND     # same handles as the window search
+u32.GetForegroundWindow.restype = wintypes.HWND     # match mousekey's handles
 u32.GetKeyboardLayout.argtypes = [wintypes.DWORD]
 u32.GetKeyboardLayout.restype = wintypes.HKL
 u32.MapVirtualKeyExW.argtypes = [wintypes.UINT, wintypes.UINT, wintypes.HKL]
@@ -431,7 +443,7 @@ def wait_for_front(grace=3.0, take=True):
         time.sleep(0.05)
 
 
-INPUT_LOCK = threading.RLock()     # keeps the clip key presses together
+INPUT_LOCK = threading.RLock()     # keeps the clip key combo whole
 
 
 def _send(vk, flags, sc=None):
@@ -459,11 +471,11 @@ def up(key):
 
 
 STUCK_VK = (0x5B, 0x5C, 0x12, 0xA4, 0xA5, 0x79, 0x09, 0x25, 0x26, 0x27, 0x28, 0xA0, 0xA1, 0xA2, 0xA3)
-# never sent; lifted if stuck (a stuck Win key opens Start)
+# never sent, lifted if stuck (stuck Win opens Start)
 
 
 WIN_VKS = (0x5B, 0x5C)
-MASK_VK = 0xE8              # harmless key sent before Win is released, so Start stays shut
+MASK_VK = 0xE8              # dead key before Win up keeps Start shut
 
 
 def _key(vk, up):
@@ -606,7 +618,7 @@ def button(name, down):
     return _mouse(MOVE_ABS | BTN_DOWN[name], dx=dx, dy=dy)
 
 
-REAL = -4           # real screen pixels
+REAL = -4           # per-monitor v2: real pixels
 
 try:
     for _f in (u32.SetThreadDpiAwarenessContext, u32.GetThreadDpiAwarenessContext, u32.GetWindowDpiAwarenessContext):
@@ -615,7 +627,7 @@ try:
     u32.GetWindowDpiAwarenessContext.argtypes = [wintypes.HWND]
     u32.GetAwarenessFromDpiAwarenessContext.argtypes = [ctypes.c_void_p]
     u32.AreDpiAwarenessContextsEqual.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-except AttributeError:      # older Windows 10
+except AttributeError:      # Windows 10 before 1607
     pass
 
 
@@ -663,14 +675,23 @@ def _view(hwnd):
 
 
 def on_screen(own, real):
-    """A _view in a window's own pixels to a real-pixel rect, plus the scale (not 1 if Windows stretches Roblox)."""
+    """A _view in own pixels to a real-pixel rect, plus the scale (not 1 if Windows stretches Roblox)."""
     x, y, cw, ch, left, top, ww = own
     s = real[6] / ww if ww > 0 and real[6] > 0 else 1.0
     return (round(real[4] + (x - left) * s), round(real[5] + (y - top) * s), round(cw * s), round(ch * s)), s
 
 
 def _client(hwnd):
-    return on_screen(in_dpi(window_context(hwnd), _view, hwnd), in_dpi(REAL, _view, hwnd))
+    rect, s = on_screen(in_dpi(window_context(hwnd), _view, hwnd), in_dpi(REAL, _view, hwnd))
+    return rect, s * dpi(hwnd)
+
+
+def dpi(hwnd):
+    """Display scale Roblox draws at (1 if Windows stretches it): it lays out at client / this."""
+    try:
+        return (u32.GetDpiForWindow(wintypes.HWND(hwnd)) or 96) / 96
+    except (AttributeError, ctypes.ArgumentError):
+        return 1.0
 
 
 def client_rect(window):
@@ -708,7 +729,7 @@ def find_roblox_window():
     windows = mkey.get_all_windows()
     big = lambda w: min(w.dim_win) >= 200 or _minimised(w)
     candidates = [w for w in windows if w.pid in pids and w.status == 'visible' and big(w)]
-    if not candidates:     # Store Roblox: match by window title
+    if not candidates:     # Store Roblox: match window text
         candidates = [w for w in windows if w.status == 'visible' and (w.windowtext or '').strip() == 'Roblox' and big(w)
                       and w.pid not in alts]
     if not candidates:
@@ -820,7 +841,7 @@ def _window_at(x, y):
     u = ctypes.windll.user32
     u.WindowFromPoint.restype = u.GetAncestor.restype = ctypes.c_void_p
     hit = in_dpi(REAL, u.WindowFromPoint, wintypes.POINT(x, y))
-    return (u.GetAncestor(ctypes.c_void_p(hit), 2) or 0) if hit else 0     # top-level window
+    return (u.GetAncestor(ctypes.c_void_p(hit), 2) or 0) if hit else 0     # GA_ROOT
 
 
 def click_to_front():
@@ -999,9 +1020,10 @@ def inventory_open(rgb=None):
     if not (0.06 <= title <= 0.5 and behind < 120 and 0.02 <= cross <= 0.5):
         return False
     top = window_part((0, WINDOW_TOP, 0, WINDOW_TOP), w, h)[1]
-    g = rgb[:, int(0.27 * w):int(0.73 * w)].mean(-1)
     d = max(2, int(round(w / 512.0)))
-    edge = max((float((g[y] - g[y + 3 * d] >= 20).mean()) for y in range(top - 3 * d, top + 3 * d + 1)
+    y0 = max(0, top - 3 * d)
+    g = rgb[y0:max(y0, top + 6 * d + 1), int(0.27 * w):int(0.73 * w)].mean(-1)     # only the rows read below
+    edge = max((float((g[y - y0] - g[y - y0 + 3 * d] >= 20).mean()) for y in range(top - 3 * d, top + 3 * d + 1)
                 if 0 <= y < h - 3 * d), default=0.0)
     return edge >= 0.7
 
@@ -1109,7 +1131,7 @@ def close_inventory(park=True):
     if take_foreground() is None:
         return False
     import points
-    at = points.centre('inventoryInvClose') if inventory_open() else None      # Aura Storage's X is in the same spot
+    at = points.centre('inventoryInvClose') if inventory_open() else None      # Aura Storage's X is under it too
     if at is not None:
         print('inventory_close')
         for _ in range(3):
@@ -1120,31 +1142,35 @@ def close_inventory(park=True):
         else:
             print('WARN inventory_close_failed tries=3')
     if park:
-        rest()                                  # move the pointer off the side button
+        rest()                                  # a toggle-shut leaves it on the side button
     return at is not None
 
 
 # ================================================================ staying connected
 QUIET_S = 240.0          # no log line this long: frozen
 JOIN_S = 150.0
-JOIN_SLOW_S = 300.0      # some PCs take minutes to join
+JOIN_SLOW_S = 300.0      # some clients take minutes to join
 START_S = 60.0           # no Roblox this long: retry
 READY_S = 90.0
-LOAD_S = 300.0          # from launch: slow PCs show Play 2-3 min after joining
+LOAD_S = 300.0          # from launch: slow PCs show Play 2-3 min after the join
 JOIN_SETTLE_S = 8.0
 PLAY_POINT = (("play", "Play button on the title screen"),)
-# built-in spots; a spot you set yourself wins
+# built-in spots; a calibrated one wins
 BUILT_IN = {'play': 'loadingPlayButton', 'collection': 'mainInterfaceCollection',
             'exit_collection': 'collectionLeftExitButton', 'inventory': 'mainInterfaceInventory',
             'items': 'inventoryItemsTab', 'search': 'inventorySearchContent', 'slot1': 'inventoryInvItem[1,1]',
             'slot2': 'inventoryInvItem[1,2]', 'use': 'inventoryUseButton', 'aura_storage': 'mainInterfaceAuraStorage'}
 PLAY_PRESSES = 2
+SKIP_LOADING = True     # click through the loading screen (the middle of the window) instead of waiting it out
+SKIP_S = 90.0           # ...for at most this long after the join: a client that never logs its aura is in game by then
+SKIP_EVERY_S = 0.5
+PLAY_RETRY_S = 8.0      # title screen up but Play not seen: the calibrated Play spot this often, never faster
 PLAY_SETTLE_S = 5.0
-PLAY_AFTER_S = 45.0     # after joining the server
+PLAY_AFTER_S = 45.0     # after opening the server
 CLOSED_SETTLE_S = 2.0
-PLAY_BOX = (0.0, 0.72, 0.4, 1.0)     # bottom left
+PLAY_BOX = (0.0, 0.72, 0.4, 1.0)
 PLAY_RGB = (0x7e, 0xff, 0x91)
-PLAY_TOL = 30                        # allowed colour drift
+PLAY_TOL = 30                        # red/blue drift
 LOST = ('Lost connection with reason', 'Client has been disconnected with reason',
         'Disconnection Notification', 'ID_CONNECTION_LOST', 'leaveUGCGameInternal')
 JOINED = ('Connection accepted from', 'Replicator created for player')
@@ -1168,7 +1194,7 @@ def deeplink(text):
         return None
     query = {k.lower(): v[0] for k, v in parse_qs(parts.query).items()}
     path = [seg for seg in parts.path.split('/') if seg]
-    if path and path[0].lower() == 'share':
+    if path and path[0].lower() in ('share', 'share-links', 'share_links'):     # three spellings seen
         code = query.get('code', '')
         if re.fullmatch(r'[a-fA-F0-9]{32}', code) and query.get('type', '').lower() == 'server':
             return 'roblox://navigation/share_links?code=%s&type=Server' % code
@@ -1194,12 +1220,12 @@ class Watch:
         self.log_dir = log_dir or LOG_DIR
         self.path, self.pos, self.tail = None, 0, ''
         self.state, self.why = None, ''
-        self.joined = False                   # joined a game
+        self.joined = False
         self.aura = None
         self.in_menu = False                  # title screen
         self.menu_at = 0.0
         self.fresh = time.monotonic()
-        self.dropped = None                   # kept until trouble() checks it
+        self.dropped = None                   # sticky until trouble() asks
         self._lock = threading.RLock()        # polled from two threads
 
     def poll(self, now=None):
@@ -1235,7 +1261,7 @@ class Watch:
                 for line in lines:
                     if RPC_MARKER in line:
                         aura = aura_from_line(line)
-                        if aura is not None:            # None = nothing equipped
+                        if aura is not None:            # _None_ = nothing equipped
                             self.in_menu = False
                         elif 'In Main Menu' in line:
                             self.in_menu = True
@@ -1349,7 +1375,7 @@ def find_play():
     return int(x), int(y)
 
 
-MENU_S = 90.0            # some PCs never show the aura after Play
+MENU_S = 90.0            # some clients never log the aura after Play
 
 
 def in_game(watch):
@@ -1368,9 +1394,35 @@ def calibrated_play(watch, due, say=lambda m: None):
     return None, False
 
 
+_skipped = [0.0]
+_play_tried = [0.0]
+
+
+def skip_loading(watch, since):
+    """Click the middle of the Roblox window while it loads. On the title screen (the log says menu) with Play not
+    seen, press the calibrated Play spot every PLAY_RETRY_S instead of spamming it. Only before the game logs an
+    aura, and for SKIP_S after `since`. True if it clicked."""
+    now = time.monotonic()
+    if not SKIP_LOADING or in_game(watch) or now - since > SKIP_S or now - _skipped[0] < SKIP_EVERY_S:
+        return False
+    if watch.in_menu:                                   # title screen: Play, not the middle
+        if now - _play_tried[0] < PLAY_RETRY_S or find_play() is not None:
+            return False                                # a seen Play is pressed by press_play itself
+        _play_tried[0] = _skipped[0] = now
+        return press_point('play', settle=0.2)
+    if find_roblox_window() is None:                    # client_box would guess a screen size: clicks the desktop
+        return False
+    l, t, r, b = client_box((0.0, 0.0, 1.0, 1.0))
+    _skipped[0] = now
+    click((l + r) // 2, (t + b) // 2, park=False, settle=0.0, travel=0.0)
+    return True
+
+
 def press_play(watch, stop=lambda: False, say=lambda m: None, timeout=90.0, play_due=None, presses=0):
-    """Click Play while it's up, at most PLAY_PRESSES times. True once the game started."""
+    """Click Play while it's up, at most PLAY_PRESSES times (with Skip loading: the Play spot till in game).
+    True once the game started."""
     end, gone, saved = time.monotonic() + timeout, 0, False
+    start = time.monotonic()
     while time.monotonic() < end and not stop():
         watch.poll()
         play_due, pressed = calibrated_play(watch, play_due, say)
@@ -1392,10 +1444,13 @@ def press_play(watch, stop=lambda: False, say=lambda m: None, timeout=90.0, play
             if watch.in_menu and not saved:
                 saved = True
                 screenshot('title_screen.png')
-        if presses >= PLAY_PRESSES:
+        if presses >= PLAY_PRESSES and not (SKIP_LOADING and not in_game(watch)):
             say('WARN play_assumed_started presses=%d' % presses)
             return True
-        time.sleep(3.0)
+        wait = time.monotonic() + 3.0
+        while time.monotonic() < wait and not stop():
+            skip_loading(watch, start)
+            time.sleep(0.1)
     return in_game(watch)
 
 
@@ -1611,7 +1666,7 @@ def rejoin(link, say=lambda m: None, stop=lambda: False, log_dir=None, browser=F
         if stop():
             return False        # Stop pressed while waiting: leave their Roblox open
     if roblox_running():
-        # a second copy won't join beside a stuck one
+        # a second client won't join beside a stuck one
         say('close_roblox reason="before reopen"')
         if not close_roblox():
             say('ERROR close_roblox_failed wait_s=15')
@@ -1674,7 +1729,10 @@ def _join(watch, stop, say, tab, join_s=JOIN_S):
             while time.monotonic() < end and not stop():
                 time.sleep(0.2)
             return not stop()
-        time.sleep(1.0)
+        wait = time.monotonic() + 1.0
+        while time.monotonic() < wait and not stop():
+            if joined_at is None or not skip_loading(watch, joined_at):
+                time.sleep(0.1)
     return False
 
 
@@ -1694,10 +1752,10 @@ CLEAR_TAPS = 40          # aura names run to 31 chars
 
 
 NAME_COLOURS = {SC: 'grey', BR: 'grey', 'merchant teleporter': 'gold', 'portable crack': 'gold'}
-NAME_LOOKS = {'grey': ('grey', 'white'), 'gold': ('gold',)}     # gold = One-time BR, never a normal BR
-GOLD = (30, 60)          # hue; Teleporter and Crack are 44-46
-NAME_INK = 0.02          # share of the area
-NAME_W, NAME_H = 0.36, 0.2   # half size, as a share of the slot size
+NAME_LOOKS = {'grey': ('grey', 'white'), 'gold': ('gold',)}     # gold = One-time BR, never a BR
+GOLD = (30, 60)          # hue; Teleporter and Crack read 44-46
+NAME_INK = 0.02          # share of read area
+NAME_W, NAME_H = 0.36, 0.2   # half size, share of slot pitch
 
 
 INTERRUPT = None         # a merchant or pop stops a turn
@@ -1760,7 +1818,7 @@ for _f, _a, _r in ((u32.GetClipboardData, [wintypes.UINT], ctypes.c_void_p),
                    (k32.GlobalUnlock, [ctypes.c_void_p], wintypes.BOOL),
                    (k32.GlobalSize, [ctypes.c_void_p], ctypes.c_size_t)):
     _f.argtypes, _f.restype = _a, _r
-CLIP_HANDLES = {2, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E} | set(range(0x300, 0x400))   # skipped: not data
+CLIP_HANDLES = {2, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E} | set(range(0x300, 0x400))   # GDI handles: skipped
 CLIP_PRIVATE = u32.RegisterClipboardFormatW('ExcludeClipboardContentFromMonitorProcessing')  # kept out of Win+V
 
 
@@ -1884,13 +1942,13 @@ def paste_term(term, clear=True):
             tap('v', hold=0.01, gap=0.01)
         finally:
             up('ctrl')
-        held(PASTE_READ_S)                      # a slow game may paste late, so wait
+        held(PASTE_READ_S)                      # a lagging game takes Ctrl+V late, then pastes whatever is there
     finally:
         _clip_try(_clip_set, saved)
 
 
 PASTE_READ_S = 0.5
-CLIP_WAIT_S = 1.0        # a busy program can hold the clipboard for minutes
+CLIP_WAIT_S = 1.0        # a busy or hung program that owns the clipboard can block it for minutes
 
 
 def _clip_try(fn, *a):
@@ -1947,7 +2005,7 @@ def daily_state(rgb=None):
     if rgb is None or rgb.size == 0:
         return None
     r, g, b = (rgb[..., i].astype(int) for i in range(3))
-    if (rgb.max(axis=2) < 45).mean() < 0.5:     # the dark cover over Claim leaves ~7% visible
+    if (rgb.max(axis=2) < 45).mean() < 0.5:     # Claim's dark cover leaves ~7% visible
         return None
     greenish = (g - r > 40) & (g - b > 30) & (b >= r - 5)      # grass has less blue than red
     if (greenish & (g > 200)).mean() > 0.03:
@@ -1980,7 +2038,7 @@ def shut_daily():
     return daily_state() is not None and bool(daily_by_clicks())
 
 
-ITEM_PASS_S = 90.0       # a whole SC + BR visit; then the Inventory is shut and the run goes on
+ITEM_PASS_S = 90.0       # a whole SC + BR visit, then Inventory shut
 
 
 def item_pass(say=print, terms=(BR, SC), held=lambda: None):
@@ -2070,31 +2128,32 @@ def fit_window(say=print):
 
 def _fit(hwnd, say):
     import points
+    k = dpi(hwnd)                                       # sizes below in Roblox's layout pixels
     known = points.sizes()
     (cw, ch), _ = _rects(hwnd)
-    if (cw, ch) in known:
+    if (round(cw / k), round(ch / k)) in known:
         return True
     if cw <= 0 or ch <= 0:
         return False                                    # minimised
     s = _client(hwnd)[1]
-    stretched = '' if abs(s - 1) < 0.01 else ' (Roblox is not DPI aware: Windows stretches it %d%%)' % round(s * 100)
+    stretched = '' if abs(s - 1) < 0.01 else ' (display scale %d%%)' % round(s * 100)
     if not u32.GetWindowLongW(wintypes.HWND(hwnd), -16) & 0x00C00000:       # no title bar = fullscreen
         say('Roblox is fullscreen (or borderless) at %dx%d, a size the buttons are not made for: press F11 in Roblox '
             'for a normal window and MMacro sizes it to 1080p%s' % (cw, ch, stretched))
         return False
     if u32.IsZoomed(wintypes.HWND(hwnd)):
-        u32.ShowWindowAsync(wintypes.HWND(hwnd), 9)     # restore it: a maximised window can't be resized
+        u32.ShowWindowAsync(wintypes.HWND(hwnd), 9)     # SW_RESTORE: maximised can't be sized
         time.sleep(0.6)
     (cw, ch), (ww, wh) = _rects(hwnd)
     info = _MONITORINFO(cbSize=ctypes.sizeof(_MONITORINFO))
     u32.GetMonitorInfoW(u32.MonitorFromWindow(wintypes.HWND(hwnd), 2), ctypes.byref(info))
     work = info.rcWork
     room_w, room_h = work.right - work.left, work.bottom - work.top
-    to = fit_size(known, room_w, room_h, ww - cw, wh - ch)
+    to = fit_size(known, room_w / k, room_h / k, (ww - cw) / k, (wh - ch) / k)
     if to is None:
         say('WARN window_no_fit room=%dx%d size=%dx%d scale_pct=%d fallback=scaled' % (room_w, room_h, cw, ch, round(s * 100)))
         return False
-    tw, th = to
+    tw, th = round(to[0] * k), round(to[1] * k)
     ow, oh = tw + ww - cw, th + wh - ch
     u32.SetWindowPos(wintypes.HWND(hwnd), None, work.left + (room_w - ow) // 2, work.top + (room_h - oh) // 2,
                      ow, oh, 0x0004 | 0x0010 | 0x4000)      # no z-order, no activate, async
@@ -2164,6 +2223,8 @@ def press_point(name, settle=0.3, travel=GLIDE_S):
     if find_roblox_window() is None:
         print('WARN click_skipped point=%s reason="no Roblox window"' % name)
         return False
+    if name in SIDE:
+        hide_chat()
     at = point_at(name)
     if at is None or not click(*at, park=False, travel=travel):
         return False
@@ -2195,8 +2256,19 @@ def collection_open():
     return int((line.mean(axis=1) >= 0.8).sum()) >= 3
 
 
-after_align = None       # runs once after the next camera reset (daily rewards)
+after_align = None       # once after next camera squaring (daily rewards)
 align_fails = 0
+OPEN_LATE_S = 2.0        # a slow PC draws it late: clicking again would shut it
+
+
+def seen_within(look, s):
+    """look() not False within s seconds (scaled by PC speed); None (unknown box) counts as seen."""
+    end = time.monotonic() + s * LIMIT
+    while look() is False:
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.1)
+    return True
 
 
 def align_camera(stop=lambda: False):
@@ -2206,7 +2278,7 @@ def align_camera(stop=lambda: False):
         return False
     for go in range(1, 4):
         # slow: a fast glide may only hover
-        if press_point('collection', settle=1.0, travel=0.6) and collection_open() is not False:
+        if press_point('collection', settle=1.0, travel=0.6) and seen_within(collection_open, OPEN_LATE_S):
             break
         if stop():
             return False
@@ -2220,15 +2292,14 @@ def align_camera(stop=lambda: False):
     for go in range(3):
         if stop() or not collection_open():
             break
-        # on small windows chat covers Exit; hide it (the last try shows it again)
+        # below 1440p chat covers Exit; hide it (last go shows it again)
         print('WARN collection_still_open attempt=%d/3 chat=%s' % (go + 1, 'true' if go else 'false'))
-        if go:
-            press_chat()
+        hide_chat()
         press_point('exit_collection', settle=0.5)
     else:
         if collection_open():
             print('ERROR collection_close_failed tries=3')
-            align_fails += 1                    # or it keeps retrying
+            align_fails += 1                    # else it retries for ever
             return False
     align_fails = 0
     if after_align and not stop():
@@ -2260,7 +2331,33 @@ def tilt_up(stop=stopped):
     return not stop()
 
 
-CHAT_BUTTON = (138, 34)  # from client top left, not scaled
+CHAT_BUTTON = (138, 34)  # from client top left at 100% display scale
+CHAT_LIT = 0.3           # share of the chat button drawn bright: open ~0.5, closed (an outline) ~0.13
+SIDE = ('collection', 'inventory', 'aura_storage')     # left side buttons, under the open chat window
+
+
+def chat_open():
+    """Roblox's chat window is up (its top bar button is drawn lit, an outline when shut); None if unknown."""
+    try:
+        w = find_roblox_window()
+        if w is None:
+            return None
+        x0, y0 = client_rect(w)[:2]
+        s = window_scale(w)
+        x, y, r = int(x0 + CHAT_BUTTON[0] * s), int(y0 + CHAT_BUTTON[1] * s), max(4, int(12 * s))
+        img = grab((x - r, y - r, x + r, y + r))
+        return None if img.size == 0 else bool((img.min(-1) > 200).mean() >= CHAT_LIT)
+    except Exception:                           # a look that fails never stops the click
+        return None
+
+
+def hide_chat():
+    """Shut the chat window if it is up. True if it was."""
+    if chat_open():
+        print('chat_open action=close')
+        press_chat()
+        return True
+    return False
 
 
 def press_chat():
@@ -2411,7 +2508,7 @@ def use_lit_after(want, wait_s=2.0):
 
 def picked(click_slot, say, settle=0.25):
     """Pick a slot so Use is live, never leaving an older pick for Use to spend. False if it won't take."""
-    old = use_lit()                             # an old pick (from a lost Items click) would be used
+    old = use_lit()                             # old pick (lost Items click): Use would spend it
     for _ in range(2 if old else 0):
         press_point('items', settle=0.3)
         if use_lit_after(False):
@@ -2717,7 +2814,16 @@ def find_item(term):
     if want is None:                            # colour unknown: lone result by its 'xN'
         colours = [name_colour(s, rgb, pitch) for s in spots]
         filled = [has_count(s, rgb, pitch) for s in spots]
-        return (0 if filled == [True, False, False] else None), colours
+        if filled != [True, False, False]:
+            return None, colours
+        learned = item_looks().get(term)
+        if learned:                             # its name colour, learned at its first use: nothing else passes
+            return (0 if same_look(colours[0], learned) else None), colours
+        # first use: a grid half under another window shows one item too
+        typed = landed(search_text(), term)
+        if typed and colours[0] != 'empty':
+            learn_look(term, colours[0])
+        return (0 if typed else None), colours + ([] if typed else ['not searched'])
     boxes = [has_box(s, rgb, pitch) for s in spots]
     names = [name_colour(s, rgb, pitch) for s in spots[:2]]
     colours = ['%s %s' % ('box' if x else 'no box', n) for x, n in zip(boxes, names + [''])]
@@ -2727,6 +2833,31 @@ def find_item(term):
     if not found and not boxes[1] and names[0] == 'empty':
         found = [0]                             # lone unread name; wrong colour never passes
     return (found[0] if found else None), colours
+
+
+_looks = {}
+
+
+def item_looks():
+    """{item: name colour} learned from items MMacro has used (an Oblivion Potion never passes for a Biome Selector)."""
+    if not _looks:
+        _looks.update(load_settings().get('item_looks') or {})
+    return _looks
+
+
+def learn_look(term, look):
+    item_looks()[term] = look
+    save_settings({'item_looks': dict(_looks)})
+
+
+def same_look(a, b):
+    """Two name colours alike: the same, grey and white (lighting), or hues within 15 degrees."""
+    if a == b or {a, b} == {'grey', 'white'}:
+        return True
+    if a.startswith('hue ') and b.startswith('hue '):
+        d = abs(int(a[4:]) - int(b[4:])) % 360
+        return min(d, 360 - d) <= 15
+    return False
 
 
 def has_box(centre, rgb, pitch):
@@ -2742,7 +2873,7 @@ def has_box(centre, rgb, pitch):
     return sum(c.mean() >= 0.04 for c in corners) >= 3
 
 
-# ================================================================ checks
+# ================================================================ self check (python game.py)
 def _sent(fn):
     """Every mouse event the call makes, as (flags, dx, dy, data)."""
     out, real = [], u32.SendInput

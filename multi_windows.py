@@ -1,5 +1,9 @@
-"""Multi-account windows, RAM, Roblox settings and Windows tools."""
+# Ported from M.J.JARAM (https://github.com/ManasAarohi1/M.J.JARAM) by Jirach1, Cresqnt and Manas.
+# Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
+"""Multi-account windows, RAM, Roblox settings and Windows tools (from M.J.JARAM)."""
 import ctypes
+import glob
+import json
 import os
 import re
 import shutil
@@ -12,14 +16,15 @@ from xml.sax.saxutils import escape
 
 import psutil
 
+import bgmode
 import game
 import multi_accounts
 import multi_tools
 
 u32 = game.u32
 TICK_S = 3
-SWP = 0x0414                # keep order, do not activate, ignore the minimum size
-STICK, TRIES = 3, 30        # checks in place before a window is left alone; tries before giving up on it
+SWP = 0x0414                # NOZORDER | NOACTIVATE | NOSENDCHANGING (skips Roblox's minimum size)
+STICK, TRIES = 3, 30        # checks in place before a window is left alone; tries before giving up
 GAP = 4
 WIN = multi_tools.WIN
 SYS32 = os.path.join(WIN, 'System32')
@@ -54,7 +59,7 @@ def bare(hwnd):
 
 
 def spot(slot, mode, x, y, outer, screen_w):
-    """Top-left of a window: every one at x, y, or a grid from there."""
+    """Top-left of a window: all at x, y, or a grid from there."""
     if mode != 'grid':
         return x, y
     cols = max(1, (screen_w - x) // (outer[0] + GAP))
@@ -109,7 +114,7 @@ def save_spot(pids):
     raise ValueError('no alt window open')
 
 
-# ------------------------------------------------------------------ extra windows, launcher helpers, error popups
+# ------------------------------------------------------------------ extra windows, *strap helpers, error popups
 def _name(pid):
     try:
         return psutil.Process(pid).name().lower()
@@ -137,7 +142,7 @@ def extra_windows(runs, limit=1):
 
 
 def strap_extras(min_age_s=60, now=None):
-    """Keeps the oldest launcher helper; extras open for a minute or more are closed."""
+    """Keeps the oldest *strap helper; extras open a minute or more are closed."""
     now = time.time() if now is None else now
     helpers = []
     for p in psutil.process_iter(['name', 'create_time']):
@@ -160,7 +165,7 @@ POPUPS = ('connectivity error',)
 
 
 def close_popups():
-    """Closes 'Connectivity error' launcher popups (many alts starting at once). Title and program must both match."""
+    """Closes *strap 'Connectivity error' popups (many alts start at once). Title and owner must match."""
     n = 0
     for w in game.mkey.get_all_windows():
         if w.status == 'visible' and (w.windowtext or '').strip().lower() in POPUPS and _name(w.pid).endswith('strap.exe'):
@@ -270,6 +275,72 @@ def _put(path, body):
             multi_tools.lock(True, path)
 
 
+# ------------------------------------------------------------------ FPS limit
+FPS_FLAG = 'DFIntTaskSchedulerTargetFps'
+FPS_MIN, FPS_MAX = 10, 240      # under 10 the reel misses most fish
+
+
+def fps_cap(v):
+    """The setting as a frame cap: 0 = none, else FPS_MIN to FPS_MAX."""
+    v = int(v or 0)
+    return 0 if v <= 0 else max(FPS_MIN, min(FPS_MAX, v))
+
+
+def flag_files(local=None):
+    """ClientAppSettings.json in each Roblox version folder, and in *strap launchers' Modifications (copied in at launch)."""
+    local = glob.escape(local or os.environ.get('LOCALAPPDATA') or os.path.expanduser(r'~\AppData\Local'))
+    dirs = [os.path.dirname(p) for p in glob.glob(os.path.join(local, '*', 'Versions', '*', 'RobloxPlayerBeta.exe'))]
+    dirs += glob.glob(os.path.join(local, '*strap', 'Modifications'))
+    return [os.path.join(d, 'ClientSettings', 'ClientAppSettings.json') for d in dirs]
+
+
+def fps_flag(fps, was=0, files=None):
+    """Sets the frame rate flag (fps > 0), or takes out the one set before (was). A file that isn't plain JSON is left alone."""
+    done = 0
+    for path in flag_files() if files is None else files:
+        try:
+            with open(path, encoding='utf-8-sig') as f:
+                flags = json.load(f)
+        except FileNotFoundError:
+            flags = {}
+        except (OSError, ValueError):
+            continue
+        if not isinstance(flags, dict):
+            continue
+        if fps:
+            flags[FPS_FLAG] = int(fps)
+        elif was and str(flags.get(FPS_FLAG)) == str(was):
+            del flags[FPS_FLAG]
+        else:
+            continue
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(flags, f, indent=2)
+            done += 1
+        except OSError:
+            continue
+    return done
+
+
+def fps_apply(fps, path=SETTINGS, files=None):
+    """Every Roblox opened after this runs at most `fps` (0 = Roblox's own value back). Run at each Start:
+    a Roblox update makes a new version folder. Returns the flag files written."""
+    fps = fps_cap(fps)
+    was = int(cfg().get('fps_cap_on') or 0)
+    n = fps_flag(fps, was, files)
+    try:
+        if fps and not was:             # Roblox's own frame rate setting, kept to put back
+            game.save_settings({'fps_cap_old': next((v for k, _, v in rs_read(path) if k == 'FramerateCap'), None)})
+        cap = fps or (cfg().get('fps_cap_old') if was else None)
+        if cap is not None:
+            rs_write({'FramerateCap': cap}, path)
+    except (OSError, ValueError):
+        pass                            # no settings file yet: the flag alone
+    game.save_settings({'fps_cap_on': fps})
+    return n
+
+
 def profiles(folder=PROFILES):
     try:
         return sorted(f[:-4] for f in os.listdir(folder) if f.lower().endswith('.xml'))
@@ -297,7 +368,7 @@ def profile_delete(name, folder=PROFILES):
     os.remove(_profile(name, folder))
 
 
-# ------------------------------------------------------------------ clock, Windows window memory, multi-instance
+# ------------------------------------------------------------------ Windows clock, desktop heap, multi-instance
 def _admin(exe, args):
     """Windows asks the player for admin. Raises if they say no."""
     if ctypes.windll.shell32.ShellExecuteW(None, 'runas', exe, args, None, 0) <= 32:
@@ -439,7 +510,7 @@ def watch(pids, halt, say):
         t += TICK_S
         c = cfg()
         runs = list(multi_accounts.RUN.values())
-        if state or c.get('multi_win_place', 'off') != 'off':
+        if (state or c.get('multi_win_place', 'off') != 'off') and not bgmode.WORKER:   # in there they are stacked
             _say(say, 'place_failed', place_pass, alt_windows(pids), state, c)
         if c.get('multi_ram_cap'):
             for pid in _say(say, 'ram_cap_failed', cap_pass, runs, capped, c.get('multi_ram_cap_mb', 2048)) or []:

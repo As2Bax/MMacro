@@ -1,4 +1,4 @@
-// Accounts page: rows of clicks, keys, text and waits, run on alt windows on a timer.
+// Accounts page part: multi_actions. Rows of clicks, keys, text and waits run on alt windows on a timer.
 import { h, card, row, toggle, select, button, buttons, api, toast, modal, S } from '../app.js';
 import { ask, cap } from './macro.js';
 
@@ -17,7 +17,7 @@ function field(value, set, { width = 70, label, place } = {}) {
   return el;
 }
 
-async function picked(fill) {           // where the pointer is 3 s from now, in the window under it
+async function picked(fill) {           // pointer spot 3 s from now, in the window under it
   const t0 = Date.now();
   await api.do('act_pick');
   toast('Point at the spot in the alt window: read in 3 s', '', 3000);

@@ -1,4 +1,4 @@
-// Stats: run stats for a picked view (tiles, then sections in two columns) and every biome seen while MMacro ran.
+// Stats: run stats for a picked view and every biome seen while MMacro ran.
 import { h, card, api, toast, enter, swap, animate, animateNumber, roll, enterList, dot, S } from '../app.js';
 
 const el = {};

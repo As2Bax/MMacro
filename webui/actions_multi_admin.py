@@ -1,4 +1,4 @@
-"""Accounts page buttons. Each takes (app, args)."""
+"""Accounts page buttons for multi_admin. Each runs on the Tk thread with (app, args)."""
 import os
 import threading
 
@@ -55,7 +55,7 @@ def match(app, args):
 
 
 def ram_import(app, args):
-    """Account Manager import, run in the background. The answer shows as a notice."""
+    """Account Manager import on its own thread; the answer comes back as a notice."""
     port, pwd, group = args.get('port', 7963), args.get('password') or '', args.get('group') or ''
     if not isinstance(port, int) or not 1 <= port <= 65535:
         raise ValueError('port: 1 to 65535')
@@ -74,7 +74,7 @@ def ram_import(app, args):
 
 
 def restore(app, args):
-    """Load alts and extras from the file. Settings get the same checks as the page."""
+    """Alts and extras back from the file; settings go through the page's checks."""
     cfg = A.restore(args.get('name'))
     skipped = 0
     if cfg:

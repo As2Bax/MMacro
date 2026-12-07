@@ -1,4 +1,4 @@
-// Accounts page: Roblox website tools, each run as the account itself.
+// Accounts page: Roblox website tools, run as each account.
 import { h, card, row, button, buttons, api, toast, S } from '../app.js';
 import { ask } from './macro.js';
 

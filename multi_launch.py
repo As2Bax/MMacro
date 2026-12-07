@@ -1,5 +1,7 @@
-"""Launching the alt accounts: close timer, pause, close all Roblox, orphan cleanup.
-Launch order, the join check, spare hand-off, one per server and idle checks are in the accounts module."""
+# Ported from M.J.JARAM (https://github.com/ManasAarohi1/M.J.JARAM) by Jirach1, Cresqnt and Manas.
+# Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
+"""Multi-account launch (from M.J.JARAM): close timer, pause, close all Roblox, orphan cleanup.
+Launch order, the join gate, spares hand-off, one per server and idle checks live in multi_accounts.keep()."""
 import os
 import sys
 import time
@@ -13,7 +15,7 @@ STARTED = [0.0]          # when this run's alts started: the close timer counts 
 
 
 def jobs(app, halt, say):
-    """Background threads for the alts: [(target, args)]. halt is a threading.Event."""
+    """Thread bodies to run next to the alts: [(target, args)]. halt is a threading.Event."""
     STARTED[0] = time.time()
     return [(closer, (app, halt, say))]
 
@@ -88,7 +90,7 @@ def close_all():
 def orphans():
     """Alt clients this macro opened that it no longer tracks (left by a crash or a failed close)."""
     if ma._launching.locked():
-        return []               # one still launching is not listed yet
+        return []               # one being launched is not in RUN yet
     live = {r['pid'] for r in list(ma.RUN.values()) if game._same_client(r)}
     out = []
     for p in _clients():

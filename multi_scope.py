@@ -1,4 +1,6 @@
-"""Tracks several accounts at once, grouped by the server each one is in."""
+# Ported from M.J.JARAM (https://github.com/ManasAarohi1/M.J.JARAM) by Jirach1, Cresqnt and Manas.
+# Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
+"""Tracks several accounts' Roblox logs at once, grouped by the server each one is in."""
 import json
 import os
 import re
@@ -9,7 +11,7 @@ from collections import deque
 import game
 
 COUNTS = os.path.join(game.APP_DIR, 'scope_counts.json')
-FOUND = os.path.join(game.APP_DIR, 'scope_found.jsonl')     # one line per find, for counts over a time window
+FOUND = os.path.join(game.APP_DIR, 'scope_found.jsonl')     # one line per find, for counts over time
 FOUND_KEEP_S = 31 * 86400
 MERCHANTS = {'18247420806': 'Jester', '18247165978': 'Mari', '97148159887178': 'Rin'}
 MERCHANT_S = 300.0                  # one visit per server
@@ -18,9 +20,9 @@ _ASSET = re.compile(r'rbxassetid://(\d+)')
 _PLAYER = re.compile(r'load failed in Workspace\.([0-9A-Za-z]+(?:_[0-9A-Za-z]+)?)\.Humanoid\.Clothes:')
 
 _lock = threading.RLock()
-_accounts = {}                      # account name -> its log state
-_servers = {}                       # server -> biome, since, merchants seen
-# servers are kept, so a rejoin keeps its biome
+_accounts = {}                      # name -> path, pos, tail, quiet, job, pending, menu
+_servers = {}                       # job -> biome, since, merchants
+# ponytail: servers are never dropped (a rejoin keeps its biome); a few bytes each
 _sent = {}
 _counts = None
 _found = None                       # [(time, kind, name)] of the last FOUND_KEEP_S
@@ -99,7 +101,7 @@ def found(seconds=0, now=None):
 
 
 def sample(stage, ms):
-    """One timing: 'detect' (log line to read), 'cycle' (one pass), 'webhook' (queued to sent)."""
+    """One timing for the detection page: 'detect' (log line to read), 'cycle' (one pass), 'webhook' (queued to sent)."""
     with _lock:
         _times.setdefault(stage, deque(maxlen=200)).append(ms)
 

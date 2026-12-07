@@ -1,10 +1,10 @@
-"""Accounts page buttons. Each takes (app, args)."""
+"""Accounts page buttons for multi_hooks. Each runs on the Tk thread with (app, args)."""
 import multi_hooks
 from webui import settings
 
 
 def test(app, args):
-    """Send a test post to one webhook, by its list number or key."""
+    """A test post to one webhook: {'index': n} in the list, or {'key': 'multi_hook_merchant'...}."""
     m = settings.mod(app)
     if 'index' in args:
         hooks = settings.get(app, 'multi_hooks') or []

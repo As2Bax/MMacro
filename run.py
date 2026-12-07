@@ -17,11 +17,26 @@ elif len(sys.argv) > 1 and sys.argv[1] == '--web-browser':     # an alt's Roblox
     _splash_off()
     import multi_web
     multi_web.browser_main()
+elif len(sys.argv) > 2 and sys.argv[1] == '--bg-admin':        # Background mode's machine-wide switches, as admin
+    _splash_off()
+    import bgmode
+    sys.exit(bgmode.admin(sys.argv[2] == 'on'))
+elif len(sys.argv) > 4 and sys.argv[1] == '--bg-host':         # the window that shows a background session
+    _splash_off()
+    import bgmode
+    sys.exit(bgmode.host_main(sys.argv[2], int(sys.argv[3]), int(sys.argv[4])))
 else:
     import ctypes
     k = ctypes.WinDLL('kernel32', use_last_error=True)
-    _run = k.CreateMutexW(None, False, r'Local\MMacroRun')      # held until exit: a second copy stops here
-    if ctypes.get_last_error() == 183:
+    k.OpenMutexW.restype = ctypes.c_void_p
+    if '--bg-worker' in sys.argv:
+        _splash_off()                                           # started by Windows at sign-in: no picture
+        if k.OpenMutexW(0x00100000, False, r'Local\MMacroRun'): # MMacro is open in this session: not a background one
+            sys.exit(0)
+        _run = None                                             # app.main takes the lock once this is the background
+    else:                                                       # copy, so MMacro opened meanwhile is not shut out
+        _run = k.CreateMutexW(None, False, r'Local\MMacroRun')  # held for good: a second copy stops here, before loading
+    if _run is not None and ctypes.get_last_error() == 183:
         _splash_off()
         u = ctypes.windll.user32
         w = u.FindWindowW(None, 'MMacro')

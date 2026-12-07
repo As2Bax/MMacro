@@ -1,5 +1,7 @@
+# Ported from M.J.JARAM (https://github.com/ManasAarohi1/M.J.JARAM) by Jirach1, Cresqnt and Manas.
+# Licensed under the GNU Affero General Public License v3.0: see LICENSES/AGPL-3.0.md and NOTICE.
 """Alt clients: paused for part of every cycle to save CPU, left free during biomes and merchants,
-and the Edge helper processes they start, closed."""
+and the Edge WebView2 helpers they start closed."""
 import atexit
 import ctypes
 import os
@@ -11,11 +13,12 @@ import psutil
 
 import game
 import multi_accounts
+import multi_fish
 import multi_scope
 import multi_tools
 
 CYCLE_S = 0.1               # one pause + run cycle
-PLAN_S = 1.0                # who gets paused, how much: rechecked this often
+PLAN_S = 1.0                # who and how much: rechecked this often
 EDGE_S = 5.0
 MERCHANT_HOLD_S = 180.0
 EDGE = 'msedgewebview2.exe'
@@ -34,11 +37,11 @@ nt.NtSuspendProcess.argtypes = nt.NtResumeProcess.argtypes = [wintypes.HANDLE]
 _lock = threading.Lock()
 _frozen = set()
 _closing = False
-_named = set()              # (pid, start time) whose name has shown up in their log
+_named = set()              # (pid, start time) whose log has shown the account's name
 
 
 def _nt(fn, pid):
-    h = k32.OpenProcess(0x0800, False, pid)         # the right to pause and resume a process
+    h = k32.OpenProcess(0x0800, False, pid)         # PROCESS_SUSPEND_RESUME
     if not h:
         return False
     try:
@@ -73,7 +76,7 @@ atexit.register(_quit)
 
 
 def cycle(targets, wait):
-    """One short cycle: every target paused, each let go after its share of the cycle. All running on return."""
+    """One CYCLE_S: every target paused, each let go after its percent of the cycle. All running on return."""
     try:
         with _lock:
             for pid in targets:
@@ -94,7 +97,7 @@ def cycle(targets, wait):
 def pct_of(cfg, key):
     pct = max(0, min(95, int(cfg.get(key, DEFAULTS[key]) or 0)))
     fps = max(0, min(60, int(cfg.get('multi_cpu_min_fps', DEFAULTS['multi_cpu_min_fps']) or 0)))
-    return min(pct, 100 - fps * 100 // 60) if fps else pct      # keep the game at least `fps` frames a second
+    return min(pct, 100 - fps * 100 // 60) if fps else pct      # a 60 FPS window keeps at least `fps`
 
 
 def _has_name(run, name):
@@ -103,7 +106,7 @@ def _has_name(run, name):
         return True
     try:
         with open(run.get('log') or '', 'rb') as f:
-            data = f.read(8 << 20)      # reads up to 8 MB a second until seen; the name comes early
+            data = f.read(8 << 20)      # ponytail: rereads up to 8 MB a second until seen, the name comes early
     except OSError:
         return False
     if name and name.lower().encode() in data.lower():
@@ -123,7 +126,7 @@ def plan(alts, cfg, now=None):
     now = time.time() if now is None else now
     names = {str(a.get('user_id')): a.get('name') for a in list(alts)}
     where = {n: r for r in multi_scope.servers() for n in r['accounts']}
-    exempt = {str(u) for u in cfg.get('multi_cpu_exempt') or []}
+    exempt = {str(u) for u in cfg.get('multi_cpu_exempt') or []} | multi_fish.FISHING     # a paused alt misses its reel
     main = multi_tools.main_pid()
     out, ingame, waiting, held = {}, {}, 0, 0
     runs = [(uid, r) for uid, r in list(multi_accounts.RUN.items()) if r['pid'] != main and game._same_client(r)]
@@ -152,7 +155,7 @@ def plan(alts, cfg, now=None):
 
 
 def close_edge(clients):
-    """Edge helper processes started under these clients ({pid: start time}) closed. Never MMacro's or any other app's."""
+    """WebView2 helpers started under these clients ({pid: start time}) closed. Never MMacro's or any other app's."""
     done = 0
     for p in psutil.process_iter(['name', 'create_time']):
         if (p.info['name'] or '').lower() != EDGE:
@@ -172,8 +175,8 @@ def close_edge(clients):
 
 
 def loop(app, halt, say):
-    """Background thread: runs until the run ends. Reads the settings every second, so they change live."""
-    for r in list(multi_accounts.RUN.values()):     # a client left paused if MMacro was closed mid-cycle
+    """Thread body until the run ends. Reads the settings every second, so they change live."""
+    for r in list(multi_accounts.RUN.values()):     # a client left paused when MMacro was killed mid-cycle
         if game._same_client(r):
             resume(r['pid'])
     wait = lambda s: halt.wait(max(0.0, s))
@@ -204,5 +207,5 @@ def loop(app, halt, say):
 
 
 def jobs(app, halt, say):
-    """Background threads for the alts: [(target, args)]. halt is a threading.Event."""
+    """Thread bodies to run next to the alts: [(target, args)]. halt is a threading.Event."""
     return [(loop, (app, halt, say))]
