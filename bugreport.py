@@ -11,7 +11,7 @@ import zipfile
 
 import game
 
-URL = ''                            # the relay's address; empty = save only, the player posts the zip
+URL = 'https://mmacro-reports.manasaarohi.workers.dev'  # the relay's address; empty = save only, the player posts the zip
 FOLDER = os.path.join(game.APP_DIR, 'bug reports')
 LOG_TAIL = 2 << 20                  # last 2 MB of each log
 HIDDEN = '(hidden)'

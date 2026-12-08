@@ -165,7 +165,7 @@ def hexcolour(n):
 
 TITLE = 'MMacro'
 MAIN_NAME = 'Main account'              # the main's log in the server list
-VERSION = '1.4.1'
+VERSION = '1.4.2'
 RELEASE_PAGE = 'https://github.com/ManasAarohi1/MMacro/releases/latest'
 RELEASES = os.environ.get('MMACRO_UPDATE_URL') or 'https://api.github.com/repos/ManasAarohi1/MMacro/releases/latest'
 INVITE = 'https://discord.gg/oppression'
