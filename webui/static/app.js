@@ -569,6 +569,7 @@ const ICONS = {
   biomes: 'M2 13.5h12M4 13.5V8M8 13.5V3M12 13.5V6',
   credits: 'M2 8h2.5l2-4.5 3 9 2-4.5H14',
   discord: 'M3 5.5h10v6.5a1 1 0 01-1 1H4a1 1 0 01-1-1zM3 5.5l5 4 5-4',
+  report: 'M8 2.5l6 11H2zM8 7v3M8 11.8v.2',
 };
 const pages = {};
 let current = null;

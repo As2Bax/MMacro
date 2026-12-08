@@ -1147,7 +1147,7 @@ def close_inventory(park=True):
 
 
 # ================================================================ staying connected
-QUIET_S = 240.0          # no log line this long: frozen
+QUIET_S = 300.0          # no log line this long: frozen
 JOIN_S = 150.0
 JOIN_SLOW_S = 300.0      # some clients take minutes to join
 START_S = 60.0           # no Roblox this long: retry
@@ -1225,6 +1225,8 @@ class Watch:
         self.in_menu = False                  # title screen
         self.menu_at = 0.0
         self.fresh = time.monotonic()
+        self.grew = False                     # written to while watched: only then can quiet mean frozen
+        self.told_idle = False
         self.dropped = None                   # sticky until trouble() asks
         self._lock = threading.RLock()        # polled from two threads
 
@@ -1246,6 +1248,10 @@ class Watch:
             self.state, self.why = None, ''
             self.aura, self.in_menu = None, False
             self.fresh = time.monotonic()
+            self.grew = self.told_idle = False
+            if _told_log[0] != newest:
+                _told_log[0] = newest
+                print('roblox_log file="%s" last_write_s=%d' % (os.path.basename(newest), _log_age(newest)))
         try:
             size = os.path.getsize(self.path)
             if size < self.pos:
@@ -1254,6 +1260,7 @@ class Watch:
                 with open(self.path, 'rb') as f:
                     f.seek(self.pos)
                     data = f.read()
+                    self.grew = self.grew or self.pos > 0
                     self.pos = f.tell()
                 self.fresh = time.monotonic()
                 lines = (self.tail + data.decode('utf-8', 'replace')).split('\n')
@@ -1298,8 +1305,20 @@ class Watch:
             why, self.dropped = self.dropped, None
             return 'disconnected (%s) and came back by itself' % why
         if self.path and self.quiet_for() > quiet_s:
-            return '%s: no new Roblox log lines for %d minutes' % (FROZEN, quiet_s // 60)
+            if self.grew and newest_log(self.log_dir) == self.path:     # another log written since: another Roblox
+                return '%s: no new Roblox log lines for %d minutes' % (FROZEN, quiet_s // 60)
+            if not self.told_idle:              # a log this client never writes, not a frozen game
+                self.told_idle = True
+                print('WARN roblox_log_not_written file="%s" last_write_s=%d action=not_frozen'
+                      % (os.path.basename(self.path), _log_age(self.path)))
         return None
+
+
+_told_log = [None]
+
+
+def _log_age(path):
+    return round(time.time() - _stat(path, 'st_mtime'))
 
 
 GONE_S = 15.0
@@ -1318,7 +1337,7 @@ def roblox_running():
     return up
 
 
-HUNG_S = 60.0
+HUNG_S = 300.0
 _hung_since = None
 
 
@@ -1649,7 +1668,8 @@ def rejoin(link, say=lambda m: None, stop=lambda: False, log_dir=None, browser=F
     if not target:
         say('ERROR bad_link reason="not a Roblox link"')
         return False
-    if browser:
+    import bgmode
+    if browser and not bgmode.WORKER:           # no one can press Open Roblox in there
         target = link.strip()
     log_dir = log_dir or LOG_DIR
     if frozen:
@@ -2622,7 +2642,7 @@ def search_item(term, say, halt, wait, tries=SEARCH_TRIES):
             slot, colours = pick()
             if slot is not None:
                 wait(0.3)
-                if pick()[0] == slot:           # grid may still redraw
+                if pick()[0] == slot and not other_item(slot, term):    # grid may still redraw or show the last search
                     _searched = term
                     if loose:
                         say('item_search_loose term="%s" slot=%d' % (term, slot + 1))
@@ -2655,6 +2675,12 @@ def slot_name(slot):
     import merchant
     crop = rgb[max(0, y - int(0.25 * pitch)):y + int(0.2 * pitch), max(0, x - int(0.45 * pitch)):x + int(0.45 * pitch)]
     return ' '.join(merchant.read_lines(crop))     # name only: the xN count sits lower
+
+
+def other_item(slot, term):
+    """Does result `slot` clearly read as another item's name? An unread or near name doesn't count."""
+    seen = slot_name(slot)
+    return len(fold(seen)) >= 5 and not name_is(seen, term) and not fuzzy_has(seen, term)
 
 
 def _named_pick(term):

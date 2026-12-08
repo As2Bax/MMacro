@@ -12,7 +12,9 @@ def password(app, args):
     if not name:
         raise ValueError('pick the account first')
     if not text:
-        raise ValueError('Type the password first.')
+        raise ValueError(('%s has no Windows password, and Remote Desktop only signs in to an account with one. Add a '
+                          'password in Settings > Accounts > Sign-in options > Password, or turn "Use Remote Desktop" off.' % name)
+                         if bgmode.no_password(name) else 'Type the password first.')
     if text and bgmode.password_ok(name, text) is False:
         raise ValueError('That is not the password of %s. Try your Microsoft account password (not your PIN).' % name)
     mod(app).game.save_settings({'bg_pw' if which == 'first' else 'bg_second_pw': bgmode.protect(text)})

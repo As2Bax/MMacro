@@ -24,8 +24,8 @@ BODY_MAX = 256 << 10
 
 # ponytail: fixed list, so a frozen build that lost one fails here instead of opening without it
 PLUGINS = {'actions': ('core', 'macro', 'fishing', 'items', 'biomes', 'credits', 'discord', 'profiles',
- 'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol', 'multi_actions', 'multi_web', 'background'),
-           'live': ('core', 'macro', 'fishing', 'items', 'biomes', 'discord', 'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol', 'multi_actions', 'multi_web', 'background')}
+ 'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol', 'multi_actions', 'multi_web', 'background', 'report'),
+           'live': ('core', 'macro', 'fishing', 'items', 'biomes', 'discord', 'report', 'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol', 'multi_actions', 'multi_web', 'background')}
 
 
 def _plugins(kind):
@@ -41,7 +41,7 @@ LIVES = dict(zip(PLUGINS['live'], (m.live for m in _plugins('live'))))
 # Live parts each page reads (lab/test_live_keys.py checks this against the page scripts). core and background
 # always: the shell and Start read them. A page not listed here gets everything.
 PAGE_LIVES = {'': (), 'dashboard': ('items', 'fishing'), 'macro': ('macro',), 'fishing': ('fishing',),
-              'items': ('items', 'fishing'), 'merchant': (), 'biomes': ('biomes',), 'credits': (), 'discord': ('discord',),
+              'items': ('items', 'fishing'), 'merchant': (), 'biomes': ('biomes',), 'credits': (), 'report': ('report',), 'discord': ('discord',),
               'accounts': ('macro', 'multi_launch', 'multi_admin', 'multi_windows', 'multi_cpu', 'multi_hooks', 'multi_sol',
                            'multi_actions', 'multi_web')}
 

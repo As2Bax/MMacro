@@ -66,7 +66,8 @@ export default {
     el.swap.hidden = true;
     el.more = h('div', { hidden: true }, el.swap,
       toggle('bg_second_on', 'Second account', 'Plays another Roblox account in a second window. It needs a second Windows ' +
-        'account on this PC with MMacro set up in it. Most people don\'t need this',
+        'user on this PC (Settings > Accounts > Other users, not a second Roblox account) with MMacro set up in it. ' +
+        'Work or school accounts are not listed. Most people don\'t need this',
         below('bg_second_on', h('div', { class: 'line' },
           select('bg_second', { label: 'The other Windows account' }),
           password('second', 'Windows password of the other account')), h('div', { class: 'hp', text: PW_HINT }),

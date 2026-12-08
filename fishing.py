@@ -961,8 +961,8 @@ def _lines(area):
     box = _box(area)
     if box is None:
         return []
-    l, t, r, b = box
-    img = game.grab(box)
+    l, t = box[0] - 8, box[1] - 8
+    img = np.pad(game.grab(box), ((8, 8), (8, 8), (0, 0)), mode='edge')     # text touching the edge reads in pieces
     try:
         result, _ = merchant.reader()(np.ascontiguousarray(img[..., ::-1]), use_cls=False)
     except Exception:

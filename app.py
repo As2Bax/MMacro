@@ -143,6 +143,7 @@ PAGES = (('dashboard', 'Dashboard', 'What it is doing now'),
          ('merchant', 'Merchants and Eden', "Fishing and the Eden detector can't run at the same time"),
          ('biomes', 'Stats', 'Your runs, and every biome seen while MMacro ran'),
          ('credits', 'Activity and credits', 'Who made MMacro'),
+         ('report', 'Report a bug', 'What went wrong, sent with your logs'),
          ('discord', 'Discord and server', 'Saved as you type'))
 
 
@@ -164,7 +165,7 @@ def hexcolour(n):
 
 TITLE = 'MMacro'
 MAIN_NAME = 'Main account'              # the main's log in the server list
-VERSION = '1.4.0'
+VERSION = '1.4.1'
 RELEASE_PAGE = 'https://github.com/ManasAarohi1/MMacro/releases/latest'
 RELEASES = os.environ.get('MMACRO_UPDATE_URL') or 'https://api.github.com/repos/ManasAarohi1/MMacro/releases/latest'
 INVITE = 'https://discord.gg/oppression'
@@ -222,6 +223,7 @@ SELECTOR_REFUSED_S = 11 * 60            # 3 refusals outlast the 20 min cooldown
 SELECTOR_REFUSALS = 3                   # likely out of that Drive
 SELECTOR_MISSES = 3
 REJOIN_WAITS = (15, 30, 60)             # last one repeats
+NO_WINDOW_TRIES = 5                     # rejoins in a row with no Roblox window: stop, retrying won't help
 IN_GAME_S = 150                         # after a rejoin, time to really be in game
 OUT_S = 180                             # Roblox up, not in game = disconnect
 PLAY_EVERY_S = 20
@@ -1282,6 +1284,7 @@ class App:
         self._merchant_card(self.pages['merchant'])
         self._eden_card(self.pages['merchant'])
         self._credits_card(self.pages['credits'])
+        self._report_card(self.pages['report'])
         self._stats_card(self.pages['biomes'])
         self._biomes_page(self.pages['biomes'])
         self._dashboard(self.pages['dashboard'])
@@ -1875,6 +1878,38 @@ class App:
         names = tk.Label(box, text=' · '.join(TESTERS), bg=PANEL, fg=DIM, font=(UI, 9), anchor='w', justify='left')
         names.pack(fill='x', padx=22, pady=(0, 14))
         names.bind('<Configure>', lambda e: names.configure(wraplength=e.width))
+
+    def _report_card(self, parent):
+        from webui import actions_report
+        box = card(parent, fill='x', padx=16, pady=10)
+        tk.Label(box, text='What went wrong?', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22, pady=(12, 3))
+        wrong = tk.Text(box, height=5, bg=SUNK, fg=TEXT, insertbackground=TEXT, relief='flat', wrap='word', font=(UI, 9),
+                        highlightthickness=1, highlightbackground=EDGE, highlightcolor=PINK)
+        wrong.pack(fill='x', padx=22)
+        tk.Label(box, text='This will send your MMacro version, resolution and scale, logs and your settings. '
+                 'Sensitive information like passwords/webhooks are not sent. Only Manas can read it.', bg=PANEL,
+                 fg=DIM, font=(UI, 8), anchor='w', justify='left', wraplength=560).pack(fill='x', padx=22, pady=(6, 8))
+        said = tk.Label(box, text='', bg=PANEL, fg=DIM, font=(UI, 9), anchor='w', justify='left', wraplength=560)
+        row = tk.Frame(box, bg=PANEL)
+        row.pack(fill='x', padx=22, pady=(0, 6))
+        said.pack(fill='x', padx=22, pady=(0, 12))
+
+        def show():
+            r = getattr(self, 'report', None) or {}
+            said.configure(text=r.get('text', ''))
+            if r.get('state') == 'sending':
+                self.root.after(500, show)
+
+        def send():
+            try:
+                actions_report.make(self, {'wrong': wrong.get('1.0', 'end')})
+            except ValueError as e:
+                messagebox.showerror(TITLE, str(e))
+                return
+            if self.report.get('state') != 'saved':
+                wrong.delete('1.0', 'end')
+            show()
+        self._button(row, 'Send report', send, RAISED, TEXT)
 
     # ------------------------------------------------------------ dashboard
     def _accounts_page(self, parent):
@@ -3295,7 +3330,7 @@ class App:
             self._bg_start()
             return
         self.ran = True
-        self.started_at, self.stop_why = time.perf_counter(), ''
+        self.started_at, self.stop_why, self.gave_up = time.perf_counter(), '', ''
         self.server_link = game.tidy_link(self.server.get())
         self.server.set(self.server_link)
         self.reconnect_on = bool(self.auto_reconnect.get())
@@ -3913,11 +3948,13 @@ class App:
             self.watch = game.Watch()
             return True
         public = (why or '').startswith(STILL_PUBLIC)
-        if not self.reconnect_on and not public:
+        # frozen: closed and rejoined even with Auto reconnect off
+        frozen = (why or '').startswith(game.FROZEN) and game.deeplink(self.server_link)
+        if not self.reconnect_on and not public and not frozen:
             return self.wait_for_game(why or '')
         note('connection', 'reconnect_start reason="%s"' % (why or ''))
         self.tell('Reconnecting', capital(why), EMBED_BAD, 'Connection')
-        k = -1
+        k, no_window = -1, 0
         while True:
             k += 1
             self.beat = time.monotonic()
@@ -3945,6 +3982,15 @@ class App:
                 self.tell('Rejoined the private server', '', EMBED_GOOD, 'Connection')
                 self.daily_later()
                 return True
+            no_window = no_window + 1 if game.roblox_window() is None else 0
+            if no_window >= NO_WINDOW_TRIES:
+                note('connection', 'ERROR roblox_never_opened tries=%d action=stop' % no_window)
+                self.stop_why = 'Roblox would not open'
+                self.gave_up = ('Roblox would not open after %d tries, so the macro stopped. Check Roblox opens by '
+                                'itself (it may need an update or a PC restart), then press Start.' % no_window)
+                self.tell('Roblox would not open', self.gave_up, EMBED_BAD, 'Connection')
+                game.ABORT = True
+                return False
             wait = REJOIN_WAITS[min(k, len(REJOIN_WAITS) - 1)]
             note('connection', 'WARN rejoin_failed attempt=%d reason="%s" retry_s=%d' % (k + 1, failed or 'see above',
                                                                                          wait))
@@ -4962,6 +5008,7 @@ class App:
         def go():
             try:
                 f = bgmode.facts()
+                note('background', bgmode.start_facts(cfg, f))
                 hard = [t for fix, t in bgmode.problems(cfg, f) if not fix]
                 who = bgmode.needs_password(cfg)
                 if who:                                         # F1 can't ask: the window's Start does
@@ -4991,6 +5038,14 @@ class App:
                                                                and not (a.get('bad') or a.get('cap'))],
                                       bgmode.name_sid(ts[1][4:]))
                     note('background', 'lent accounts=%d window=2' % n)
+                self._set(phase='background: waiting for the Roblox window')
+                asked = time.time()
+                st = bgmode.wait_connected(ts[0], halt=lambda: game.ABORT)     # the Roblox here only closes once
+                if st != 'connected':                                       # the window shows
+                    note('background', 'WARN window_not_connected state="%s" waited_s=%.0f' % (st, time.time() - asked))
+                    self._bg_refuse('The Background window did not connect (%s). Press Start again once it shows.'
+                                    % (st or 'no answer'))
+                    return
                 for p in here:
                     try:
                         p.kill()
