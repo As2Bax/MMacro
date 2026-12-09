@@ -168,7 +168,7 @@ MAIN_NAME = 'Main account'              # the main's log in the server list
 VERSION = '1.4.2'
 RELEASE_PAGE = 'https://github.com/ManasAarohi1/MMacro/releases/latest'
 RELEASES = os.environ.get('MMACRO_UPDATE_URL') or 'https://api.github.com/repos/ManasAarohi1/MMacro/releases/latest'
-INVITE = 'https://discord.gg/oppression'
+INVITE = ''
 ITEM_EVERY_S = {game.SC: 20 * 60, game.BR: 35 * 60}
 ITEM_RETRY_S = 5 * 60
 ITEM_SPARE_S = 15                       # lands just after the cooldown
@@ -408,7 +408,7 @@ def display_line(w):
 
 
 # ================================================================ Discord
-FOOTER = 'Join Manas Biome Support/Hunt Server'
+FOOTER = ''
 TESTERS = ('Forsakened One', 'Daniel', 'Slpxy', 'Nova', 'imsomeone', 'Evil Talin Siran', 'ghost', '███\'█_Guest',
            'delta_likes_cats_xd')
 EMBED_GOOD, EMBED_BAD, EMBED_INFO, EMBED_BIOME, EMBED_GOLD = 0x57F287, 0xED4245, 0x8A8F98, 0x58B9FF, 0xFFD700
@@ -599,8 +599,6 @@ def post_event(webhook_url, title, description='', colour=EMBED_INFO, area='Macr
         embed['author']['icon_url'] = 'attachment://logo.png'
     if description:
         embed['description'] = description[:4000]
-    if footer:
-        fields = list(fields) + [('​', '-# [%s](%s)' % (FOOTER, INVITE), False)]
     if fields:
         embed['fields'] = [{'name': n, 'value': str(v)[:1024] or '-', 'inline': i} for n, v, i in fields]
     if shot:
