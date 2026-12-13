@@ -1517,16 +1517,30 @@ def roblox_processes():
     return out
 
 
+def strap_processes():
+    """Fishstrap, Bloxstrap and the like: our launcher helpers, by their *strap.exe name."""
+    out, alts = [], _alts('pid')
+    for p in psutil.process_iter(['name']):
+        try:
+            if (p.info['name'] or '').lower().endswith('strap.exe') and p.pid != os.getpid() and p.pid not in alts:
+                if mine(p.pid):
+                    out.append(p)
+        except psutil.Error:
+            continue
+    return out
+
+
 def roblox_starting():
-    """Any Roblox exe of ours running: client, launcher or installer."""
+    """Any Roblox exe of ours running: client, launcher, installer or a *strap launcher on its way to the client."""
     alts = _alts('pid')
     for p in psutil.process_iter(['name']):
         try:
-            if (p.info['name'] or '').lower().startswith('roblox') and p.pid not in alts and mine(p.pid):
+            name = (p.info['name'] or '').lower()
+            if name.startswith('roblox') and p.pid not in alts and mine(p.pid):
                 return True
         except psutil.Error:
             continue
-    return False
+    return bool(strap_processes())
 
 
 def roblox_elevated():
@@ -1557,13 +1571,15 @@ def roblox_elevated():
     return False
 
 
-def close_roblox(wait=15.0):
-    """Kill Roblox clients until the game window is gone (the tray icon can respawn). True once it is."""
-    end = time.monotonic() + wait
+def close_roblox(wait=15.0, strap=False):
+    """Kill Roblox clients until the game window is gone (the tray icon can respawn). True once it is.
+    strap: also kill our *strap launcher helpers, so a retry starts from a clean one instead of a hung copy."""
+    end, gone = time.monotonic() + wait, False
     while True:
         left = roblox_processes()
         if not left:
-            return True
+            gone = True
+            break
         for p in left:
             try:
                 p.kill()
@@ -1571,9 +1587,17 @@ def close_roblox(wait=15.0):
                 pass
         time.sleep(0.5)
         if not roblox_running():
-            return True
+            gone = True
+            break
         if time.monotonic() >= end:
-            return False
+            break
+    if strap:
+        for p in strap_processes():
+            try:
+                p.kill()
+            except psutil.Error:
+                pass
+    return gone
 
 
 BROWSERS = {'chrome.exe', 'msedge.exe', 'brave.exe', 'opera.exe', 'firefox.exe', 'vivaldi.exe', 'arc.exe',
@@ -1682,19 +1706,44 @@ def player_command(scheme):
         return None
 
 
+def roblox_client():
+    """The RobloxPlayerBeta.exe to launch: the newest in Roblox's versions or in a *strap launcher's (Fishstrap,
+    Bloxstrap). None if only the Microsoft Store one is installed."""
+    local = os.environ.get('LOCALAPPDATA') or os.path.expanduser(r'~\AppData\Local')
+    found = glob.glob(os.path.join(glob.escape(local), 'Roblox', 'Versions', '*', 'RobloxPlayerBeta.exe'))
+    found += glob.glob(os.path.join(glob.escape(local), '*strap', 'Versions', '*', 'RobloxPlayerBeta.exe'))
+    try:
+        return max(found, key=os.path.getmtime) if found else None
+    except OSError:
+        return None
+
+
 def open_link(target, say=lambda m: None):
-    """Open roblox:// links with desktop Roblox, anything else the normal Windows way."""
+    """Open roblox:// links with desktop Roblox, anything else the normal Windows way.
+    A private-server share link (roblox://navigation/share_links) is resolved by Roblox's own signed-in client, but a
+    *strap launcher's -player bootstrapper drops it ("no join data") and Roblox opens on its home screen. So for a
+    roblox:// link the client itself is launched with it; the launcher's flags already sit in the version folder."""
     scheme = target.split(':', 1)[0].lower()
-    command = player_command(scheme) if scheme in ('roblox', 'roblox-player') else None
-    if command:
-        env = {k: v for k, v in os.environ.items() if not k.upper().startswith(('_PYI_', '_MEIPASS'))}
-        try:
-            subprocess.Popen(command.replace('%1', target), env=env, close_fds=True)
-            say('link_opened exe=%s' % os.path.basename(command.split('"')[1] if command.startswith('"') else
-                                                        command.split(' ')[0]))
-            return
-        except OSError as e:
-            say('WARN desktop_start_failed fallback=windows error="%s"' % e)
+    if scheme in ('roblox', 'roblox-player'):
+        client = roblox_client()
+        if client:
+            env = {k: v for k, v in os.environ.items() if not k.upper().startswith(('_PYI_', '_MEIPASS'))}
+            try:
+                subprocess.Popen([client, target], env=env, close_fds=True)
+                say('link_opened exe=%s' % os.path.basename(client))
+                return
+            except OSError as e:
+                say('WARN client_start_failed exe=%s error="%s"' % (os.path.basename(client), e))
+        command = player_command(scheme)
+        if command:
+            env = {k: v for k, v in os.environ.items() if not k.upper().startswith(('_PYI_', '_MEIPASS'))}
+            try:
+                subprocess.Popen(command.replace('%1', target), env=env, close_fds=True)
+                say('link_opened exe=%s' % os.path.basename(command.split('"')[1] if command.startswith('"') else
+                                                            command.split(' ')[0]))
+                return
+            except OSError as e:
+                say('WARN desktop_start_failed fallback=windows error="%s"' % e)
     os.startfile(target)
 
 
@@ -1710,7 +1759,7 @@ def rejoin(link, say=lambda m: None, stop=lambda: False, log_dir=None, browser=F
     log_dir = log_dir or LOG_DIR
     if frozen:
         say('close_roblox reason="%s"' % (frozen if isinstance(frozen, str) else 'frozen or last try failed'))
-        if not close_roblox():
+        if not close_roblox(strap=True):
             say('ERROR close_roblox_failed wait_s=15')
             return False
         time.sleep(CLOSED_SETTLE_S)
@@ -1764,10 +1813,10 @@ def _join(watch, stop, say, tab, join_s=JOIN_S):
         if joined_at is None and now - t0 > join_s:
             say('ERROR join_timeout wait_s=%d' % join_s)
             return False
-        if joined_at is None and not started and now - t0 > START_S:
+        if joined_at is None and not started and now - t0 > START_S * LIMIT:
             started = roblox_starting()
             if not started:
-                say('ERROR roblox_not_started wait_s=%d' % START_S)
+                say('ERROR roblox_not_started wait_s=%d' % round(START_S * LIMIT))
                 return False
         load_left = max(90.0, t0 + LOAD_S - time.monotonic())
         if find_play() is not None:
