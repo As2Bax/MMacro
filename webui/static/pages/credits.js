@@ -1,5 +1,5 @@
 // Activity and credits: who made MMacro and who tested it.
-import { h, card, api, animate, toast } from '../app.js';
+import { h, card, api, animate } from '../app.js';
 
 const rise = (node, i) => {
   animate(node, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
@@ -8,8 +8,7 @@ const rise = (node, i) => {
 };
 
 function person(p) {
-  const top = h('div', { class: 'cr-top' }, h('span', { class: 'cr-name', text: p.name }),
-    p.link ? h('button', { class: 'cr-link', type: 'button', text: p.link, onclick: () => api.do('open_link', { to: 'invite' }).catch(e => toast(e.message, 'bad', 5000)) }) : null);
+  const top = h('div', { class: 'cr-top' }, h('span', { class: 'cr-name', text: p.name }));
   return h('div', { class: 'cr-person' },
     p.picture ? h('img', { class: 'cr-pfp', src: p.picture, alt: '', width: 72, height: 72 }) : null,
     h('div', { class: 'cr-text' }, top, p.lines.map((line, i) => h('p', { class: i ? 'cr-aside' : 'cr-what', text: line }))));

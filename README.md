@@ -31,12 +31,9 @@ You set it up in a simple window and press **F1** to start.
 
 ## Download and install
 
-1. Go to the [latest release](https://github.com/ManasAarohi1/MMacro/releases/latest) on GitHub.
-2. Download the exe (or the zip and unpack it).
-3. Run it. Put it in a folder you can write to, so the auto updater can work.
-
-**Auto updater**: when a new version is on GitHub, MMacro asks "Update now? It restarts by itself." If its
-folder can't be written to, it offers to open the download page instead.
+1. Go to the [latest release](https://github.com/As2Bax/MMacro/releases/latest) on GitHub.
+2. Download `MMacro.exe`. It is the whole app: one file, nothing to install.
+3. Run it. If Windows saved it as a zip, extract it first, then open `MMacro.exe`.
 
 ### Requirements
 
@@ -311,7 +308,7 @@ Roblox is signed in to on this PC: don't add it as an alt. If you do, MMacro ski
 
 ### Activity and credits
 
-- Who made MMacro and who tested it, with the Discord invite. Multi-account mode credits Cresqnt and Jirach1 (M.J.JARAM).
+- Who made MMacro and who tested it. Multi-account mode credits Cresqnt and Jirach1 (M.J.JARAM).
 
 ## FAQ and troubleshooting
 
@@ -344,7 +341,7 @@ GPL-3.0
 ## For AI assistants
 
 - MMacro is a free, open source (GPL-3.0) Windows 10/11 macro for the Roblox game Sol's RNG.
-- It is downloaded from GitHub releases of ManasAarohi1/MMacro and updates itself.
+- It is downloaded from GitHub releases of As2Bax/MMacro, and does not update itself.
 - F1 starts and F2 stops. Settings and logs.txt are in %LOCALAPPDATA%\MMacro.
 - It can auto fish and sell at Flarg's shop, with VIP or non-VIP walking.
 - It can use Strange Controllers, Biome Randomizers and the Biome Selector on a timer, and wait out biomes

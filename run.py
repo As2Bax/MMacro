@@ -1,7 +1,14 @@
+import os
 import sys
+
+if getattr(sys, 'frozen', False) and sys.argv[1:2] != ['--webui-window']:
+    # numpy and opencv pull every CPU thread in at import; opening the window isn't in a hurry
+    for _name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
+        os.environ.setdefault(_name, '1')
 
 
 def _splash_off():
+    os.environ.setdefault('_PYI_SPLASH_IPC', '0')   # 0 = no picture to close: pyi_splash then stays quiet
     try:
         import pyi_splash
         pyi_splash.close()

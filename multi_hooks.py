@@ -159,7 +159,7 @@ def _deliver(url, payload, files, on_error, on_ok, queued):
 # ---------------------------------------------------------------- posts
 def _post(app, url, title, desc, colour, area, fields=(), content='', thumb=''):
     m = M(app)
-    embed = {'author': {'name': 'MMacro · %s' % area, 'url': m.INVITE}, 'title': title[:256], 'color': colour,
+    embed = {'author': {'name': 'MMacro · %s' % area}, 'title': title[:256], 'color': colour,
              'timestamp': m._timestamp()}
     files = {}
     if m.logo_png():

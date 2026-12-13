@@ -73,15 +73,6 @@ def open_folder(app, args):
     return True
 
 
-def open_link(app, args):
-    m = mod(app)
-    links = {'invite': m.INVITE, 'releases': m.RELEASE_PAGE}
-    if args.get('to') not in links:
-        raise ValueError('to is invite or releases')
-    m.webbrowser.open(links[args['to']])
-    return True
-
-
 ACTIONS = {
     'start': start,
     'stop': stop,
@@ -89,5 +80,4 @@ ACTIONS = {
     'send_test': lambda app, args: app.send_test(),
     'calibrate': calibrate,
     'open_folder': open_folder,
-    'open_link': open_link,
 }

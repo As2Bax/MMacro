@@ -167,9 +167,6 @@ def hexcolour(n):
 TITLE = 'MMacro'
 MAIN_NAME = 'Main account'              # the main's log in the server list
 VERSION = '1.5.0'
-RELEASE_PAGE = 'https://github.com/ManasAarohi1/MMacro/releases/latest'
-RELEASES = os.environ.get('MMACRO_UPDATE_URL') or 'https://api.github.com/repos/ManasAarohi1/MMacro/releases/latest'
-INVITE = 'https://discord.gg/oppression'
 ITEM_EVERY_S = {game.SC: 20 * 60, game.BR: 35 * 60}
 ITEM_RETRY_S = 5 * 60
 ITEM_SPARE_S = 15                       # lands just after the cooldown
@@ -413,7 +410,6 @@ def display_line(w):
 
 
 # ================================================================ Discord
-FOOTER = 'Join Manas Biome Support/Hunt Server'
 TESTERS = ('Forsakened One', 'Daniel', 'Slpxy', 'Nova', 'imsomeone', 'Evil Talin Siran', 'ghost', '███\'█_Guest',
            'delta_likes_cats_xd')
 EMBED_GOOD, EMBED_BAD, EMBED_INFO, EMBED_BIOME, EMBED_GOLD = 0x57F287, 0xED4245, 0x8A8F98, 0x58B9FF, 0xFFD700
@@ -592,11 +588,11 @@ def server_field(link):
 
 
 def post_event(webhook_url, title, description='', colour=EMBED_INFO, area='Macro', fields=(), ping='', shot=None,
-               footer=True, on_error=None, on_ok=None):
+               on_error=None, on_ok=None):
     """Posts one embed. `ping` = mentions text, `shot` = PNG under it."""
     if not webhook_url:
         return
-    embed = {'author': {'name': 'MMacro · %s' % area, 'url': INVITE}, 'title': title[:256], 'color': colour,
+    embed = {'author': {'name': 'MMacro · %s' % area}, 'title': title[:256], 'color': colour,
              'timestamp': _timestamp()}
     files = {}
     if logo_png():
@@ -604,8 +600,6 @@ def post_event(webhook_url, title, description='', colour=EMBED_INFO, area='Macr
         embed['author']['icon_url'] = 'attachment://logo.png'
     if description:
         embed['description'] = description[:4000]
-    if footer:
-        fields = list(fields) + [('​', '-# [%s](%s)' % (FOOTER, INVITE), False)]
     if fields:
         embed['fields'] = [{'name': n, 'value': str(v)[:1024] or '-', 'inline': i} for n, v, i in fields]
     if shot:
@@ -639,8 +633,7 @@ def post_biome(webhook_url, name, ping=True, server='', running=None, here=None,
     if base_biome(name) in CONCERTS:
         found += '\nEnds <t:%d:R>' % (utc_now() + CONCERTS[base_biome(name)])
     post_event(webhook_url, 'Biome Started - %s' % pretty(name), found,
-               biome_colour(name), 'Biome', fields, '@everyone' if ping else '', shot=shot,
-               footer=False)
+               biome_colour(name), 'Biome', fields, '@everyone' if ping else '', shot=shot)
 
 
 def post_merchant(webhook_url, name, server='', accounts=()):
@@ -651,7 +644,7 @@ def post_merchant(webhook_url, name, server='', accounts=()):
     if accounts:
         fields.append(('Accounts', ', '.join(accounts), True))
     post_event(webhook_url, title, 'Found <t:%d:R>' % utc_now(),
-               MERCHANT_COLOURS.get(name, EMBED_GOLD), 'Merchant', fields, footer=False)
+               MERCHANT_COLOURS.get(name, EMBED_GOLD), 'Merchant', fields)
 
 
 def post_shot(webhook_url, title, colour, ping='', detail='', area='Macro', fields=()):
@@ -669,94 +662,6 @@ def append_history(biome):
             f.write(json.dumps({'ts': time.time(), 'time': time.strftime('%Y-%m-%d %H:%M:%S'), 'biome': biome}) + '\n')
     except OSError:
         pass
-
-
-# ================================================================ updates
-# swap in the update after exit, then restart
-SWAP_BAT = r"""@echo off
-set sys=%SystemRoot%\System32
-set n=0
-:wait
-"%sys%\tasklist.exe" /FI "PID eq %MMACRO_PID%" 2>nul | "%sys%\find.exe" "%MMACRO_PID%" >nul || goto swap
-set /a n+=1
-if %n% geq 30 goto swap
-"%sys%\PING.EXE" -n 2 127.0.0.1 >nul
-goto wait
-:swap
-set n=0
-:again
-if "%MMACRO_ZIP%"=="1" (
-  "%sys%\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; Expand-Archive -Force -LiteralPath $env:MMACRO_NEW -DestinationPath $env:MMACRO_DIR" >nul 2>&1
-) else (
-  move /y "%MMACRO_NEW%" "%MMACRO_EXE%" >nul 2>&1
-)
-if not errorlevel 1 goto start
-set /a n+=1
-if %n% geq 30 goto start
-"%sys%\PING.EXE" -n 2 127.0.0.1 >nul
-goto again
-:start
-if "%MMACRO_ZIP%"=="1" del "%MMACRO_NEW%"
-start "" "%MMACRO_EXE%"
-del "%~f0"
-"""
-
-
-def version_tuple(text):
-    return tuple(int(n) for n in re.findall(r'\d+', text or '')[:3])
-
-
-def folder_build():
-    return os.path.isdir(os.path.join(os.path.dirname(sys.executable), '_internal'))
-
-
-def latest_release():
-    """(tag, url, size) of the newest release, or None."""
-    req = urllib.request.Request(RELEASES, headers={'User-Agent': TITLE, 'Accept': 'application/vnd.github+json'})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        d = json.load(r)
-    ext = '.zip' if folder_build() else '.exe'
-    asset = next((a for a in d.get('assets', []) if a.get('name', '').lower().endswith(ext)), None)
-    return (d.get('tag_name', ''), asset['browser_download_url'], int(asset.get('size') or 0)) if asset else None
-
-
-def download(url, dest, size, progress=lambda f: None):
-    got = 0
-    req = urllib.request.Request(url, headers={'User-Agent': TITLE})
-    with urllib.request.urlopen(req, timeout=30) as r, open(dest, 'wb') as f:
-        while True:
-            chunk = r.read(1 << 16)
-            if not chunk:
-                break
-            f.write(chunk)
-            got += len(chunk)
-            if size:
-                progress(got / size)
-    if size and got != size:
-        os.remove(dest)
-        raise IOError('download cut short (%d of %d bytes)' % (got, size))
-
-
-def can_write(folder):
-    probe = os.path.join(folder, '.mmacro_write_test')
-    try:
-        with open(probe, 'wb') as f:
-            f.write(b'0')
-        os.remove(probe)
-        return True
-    except OSError:
-        return False
-
-
-def install(new, exe, pid, zipped):
-    bat = os.path.join(tempfile.gettempdir(), 'mmacro_update_%d.bat' % pid)
-    with open(bat, 'w', encoding='ascii') as f:
-        f.write(SWAP_BAT)       # paths via env vars: a .bat mangles them
-    # new exe unpacks its own files
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(('_PYI_', '_MEIPASS'))}
-    env.update(PYINSTALLER_RESET_ENVIRONMENT='1', MMACRO_NEW=new, MMACRO_EXE=exe, MMACRO_DIR=os.path.dirname(exe), MMACRO_PID=str(pid),
-               MMACRO_ZIP='1' if zipped else '0')
-    subprocess.Popen(['cmd', '/c', bat], env=env, creationflags=0x08000000 | 0x00000200, close_fds=True)
 
 
 # ================================================================ widgets
@@ -1311,8 +1216,6 @@ class App:
         self._autosave()
         self._hotkeys()
         root.after(100, self._pump)
-        self.updating = self.ran = False
-        self.check_update()
         threading.Thread(target=self._fetch_auras, daemon=True).start()
 
     def _fetch_auras(self):
@@ -1871,12 +1774,6 @@ class App:
             top = tk.Frame(text, bg=PANEL)
             top.pack(fill='x')
             tk.Label(top, text=name, bg=PANEL, fg=TEXT, font=(UIB, 12), anchor='w').pack(side='left')
-            if name == 'Manas':
-                link = tk.Label(top, text=INVITE.split('//')[-1], bg=PANEL, fg=ACCENT, font=(UI, 9), cursor='hand2')
-                link.pack(side='left', padx=(10, 0))
-                link.bind('<Button-1>', lambda e: webbrowser.open(INVITE))
-                link.bind('<Enter>', lambda e: e.widget.configure(font=(UI, 9, 'underline')))
-                link.bind('<Leave>', lambda e: e.widget.configure(font=(UI, 9)))
             for i, line in enumerate(what):
                 label = tk.Label(text, text=line, bg=PANEL, fg=DIM, font=(UI, 9 if i == 0 else 7), anchor='w',
                                  justify='left')
@@ -3282,68 +3179,12 @@ class App:
             if self.start_again:
                 self.start_again = False
                 self.root.after(200, self.start)
-        if 'update' in kw:
-            self.offer_update(kw['update'])
         if 'call' in kw:
             kw['call']()
 
-    def check_update(self):
-        if not getattr(sys, 'frozen', False):
-            return
-
-        def run():
-            for attempt in range(4):
-                try:
-                    found = latest_release()
-                except Exception as e:
-                    note('update', 'WARN update_check_failed attempt=%d/4 type=%s msg="%s"' % (attempt + 1, type(e).__name__, e))
-                    time.sleep(20)
-                    continue
-                if found and version_tuple(found[0]) > version_tuple(VERSION):
-                    note('update', 'update_available latest=%s running=%s' % (found[0], VERSION))
-                    self._set(update=found)
-                else:
-                    note('update', 'update_none running=%s' % VERSION)
-                return
-        threading.Thread(target=run, daemon=True).start()
-
-    def offer_update(self, found):
-        tag, url, size = found
-        if self.updating or self.ran or version_tuple(tag) <= version_tuple(VERSION):
-            return
-        folder = os.path.dirname(sys.executable)
-        if not can_write(folder):
-            if messagebox.askyesno(TITLE, "MMacro %s is out, but this folder can't be written to:\n%s\n\n"
-                                   'Open the download page?' % (tag.lstrip('v'), folder), parent=self.root):
-                webbrowser.open(RELEASE_PAGE)
-            return
-        if not messagebox.askyesno(TITLE, 'MMacro %s is out (you have %s).\n\nUpdate now? It restarts by itself.'
-                                   % (tag.lstrip('v'), VERSION), parent=self.root):
-            return
-        self.updating = True
-        self.start_b.configure(state='disabled')
-        zipped = url.lower().endswith('.zip')
-        new = os.path.join(tempfile.gettempdir(), 'MMacro_update.zip') if zipped else sys.executable + '.new'
-
-        def run():
-            try:
-                note('update', 'update_download url=%s' % url)
-                download(url, new, size, lambda f: self._set(phase='downloading update %d%%' % round(100 * f)))
-                install(new, sys.executable, os.getpid(), zipped)
-                self._set(action='quit')
-            except Exception as e:
-                note('update', 'ERROR update_failed type=%s msg="%s"' % (type(e).__name__, e))
-                self.updating = False
-                try:
-                    os.remove(new)
-                except OSError:
-                    pass
-                self._set(phase='update failed: %s' % e, colour=BAD, action='idle')
-        threading.Thread(target=run, daemon=True).start()
-
     # ---------------------------------------------------------------- actions
     def start(self):
-        if self.running or self.updating:
+        if self.running:
             return
         if self.bg_outer():
             self._bg_start()
@@ -5384,6 +5225,7 @@ def main():
         root.withdraw()
         app.notice = lambda text, *a, **kw: note('background', 'notice text="%s"' % text)     # only Roblox shows
         try:
+            os.environ.setdefault('_PYI_SPLASH_IPC', '0')     # 0 = no picture: pyi_splash stays quiet
             import pyi_splash
             pyi_splash.close()
         except ImportError:
@@ -5401,6 +5243,7 @@ def main():
             root.deiconify()
     _bot(app)
     try:
+        os.environ.setdefault('_PYI_SPLASH_IPC', '0')     # 0 = no picture: pyi_splash stays quiet
         import pyi_splash          # the exe's loading picture
         pyi_splash.close()
     except ImportError:

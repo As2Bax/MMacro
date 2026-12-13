@@ -21,8 +21,7 @@ def _picture(m, name):
 def credits(app, args):
     m = mod(app)
     return {
-        'people': [{'name': name, 'picture': _picture(m, pfp), 'lines': list(what),
-                    'link': m.INVITE.split('//')[-1] if name == 'Manas' else None}
+        'people': [{'name': name, 'picture': _picture(m, pfp), 'lines': list(what)}
                    for pfp, name, *what in PEOPLE],
         'testers': list(m.TESTERS),
     }
