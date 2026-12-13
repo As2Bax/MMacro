@@ -1,3 +1,0 @@
-# Pins the GitHub release build needs on top of requirements.txt. PyInstaller builds the exe; pywebview is
-# pinned there too, because 6.2.1 ships the WebView2 .dlls that webui/window.py loads out of its own bundle.
-pyinstaller==6.22.3
