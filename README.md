@@ -64,7 +64,7 @@ python run.py
 Everything is in `%LOCALAPPDATA%\MMacro`:
 
 - `config.json`: your settings.
-- `logs.txt`: the log. Send this when you report a bug.
+- `logs.txt`: the log.
 - `clips\`: aura and Eden clips.
 - `startup_error.txt`: written if MMacro can't open, with the reason.
 
@@ -330,9 +330,6 @@ run together either.
 **Reconnect doesn't open the game.** Set your private server link, then try "Rejoin through browser".
 
 **MMacro won't open.** Look in `%LOCALAPPDATA%\MMacro\startup_error.txt`.
-
-**Reporting a bug.** Send `%LOCALAPPDATA%\MMacro\logs.txt` in the Discord server (link on the Activity
-and credits page).
 
 ## License
 

@@ -144,7 +144,6 @@ PAGES = (('dashboard', 'Dashboard', 'What it is doing now'),
          ('merchant', 'Merchants and Eden', "Fishing and the Eden detector can't run at the same time"),
          ('biomes', 'Stats', 'Your runs, and every biome seen while MMacro ran'),
          ('credits', 'Activity and credits', 'Who made MMacro'),
-         ('report', 'Report a bug', 'What went wrong, sent with your logs'),
          ('discord', 'Discord and server', 'Saved as you type'))
 
 
@@ -367,7 +366,7 @@ def clip_floor(text):
 
 
 def device_line():
-    """PC info for bug reports; never raises."""
+    """PC info for the run log; never raises."""
     try:
         import platform
         u = ctypes.windll.user32
@@ -1196,7 +1195,6 @@ class App:
         self._merchant_card(self.pages['merchant'])
         self._eden_card(self.pages['merchant'])
         self._credits_card(self.pages['credits'])
-        self._report_card(self.pages['report'])
         self._stats_card(self.pages['biomes'])
         self._biomes_page(self.pages['biomes'])
         self._dashboard(self.pages['dashboard'])
@@ -1785,38 +1783,6 @@ class App:
         names = tk.Label(box, text=' · '.join(TESTERS), bg=PANEL, fg=DIM, font=(UI, 9), anchor='w', justify='left')
         names.pack(fill='x', padx=22, pady=(0, 14))
         names.bind('<Configure>', lambda e: names.configure(wraplength=e.width))
-
-    def _report_card(self, parent):
-        from webui import actions_report
-        box = card(parent, fill='x', padx=16, pady=10)
-        tk.Label(box, text='What went wrong?', bg=PANEL, fg=TEXT, font=(UIB, 10), anchor='w').pack(fill='x', padx=22, pady=(12, 3))
-        wrong = tk.Text(box, height=5, bg=SUNK, fg=TEXT, insertbackground=TEXT, relief='flat', wrap='word', font=(UI, 9),
-                        highlightthickness=1, highlightbackground=EDGE, highlightcolor=PINK)
-        wrong.pack(fill='x', padx=22)
-        tk.Label(box, text='This will send your MMacro version, resolution and scale, logs and your settings. '
-                 'Sensitive information like passwords/webhooks are not sent. Only Manas can read it.', bg=PANEL,
-                 fg=DIM, font=(UI, 8), anchor='w', justify='left', wraplength=560).pack(fill='x', padx=22, pady=(6, 8))
-        said = tk.Label(box, text='', bg=PANEL, fg=DIM, font=(UI, 9), anchor='w', justify='left', wraplength=560)
-        row = tk.Frame(box, bg=PANEL)
-        row.pack(fill='x', padx=22, pady=(0, 6))
-        said.pack(fill='x', padx=22, pady=(0, 12))
-
-        def show():
-            r = getattr(self, 'report', None) or {}
-            said.configure(text=r.get('text', ''))
-            if r.get('state') == 'sending':
-                self.root.after(500, show)
-
-        def send():
-            try:
-                actions_report.make(self, {'wrong': wrong.get('1.0', 'end')})
-            except ValueError as e:
-                messagebox.showerror(TITLE, str(e))
-                return
-            if self.report.get('state') != 'saved':
-                wrong.delete('1.0', 'end')
-            show()
-        self._button(row, 'Send report', send, RAISED, TEXT)
 
     # ------------------------------------------------------------ dashboard
     def _accounts_page(self, parent):
